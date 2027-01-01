@@ -13,7 +13,7 @@ GEN_INC="${SPK_ENGINE_GEN:-$ENG/../build/adreno/engine/generated}"
 CXX_BIN="${SPK_CXX:-$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/aarch64-linux-android24-clang++}"
 if [ ! -x "$CXX_BIN" ]; then CXX_BIN="clang++ --target=aarch64-linux-android24"; fi
 CXX="$CXX_BIN -std=c++20 -O2 -fno-fast-math -ffp-contract=off -fPIC"
-INCS="-I$SYS/usr/include/c++/v1 -I$SYS/usr/include -I$ENG/include -I$ENG/src -I$ENG/src/core -I$ENG/src/gpu -I$ENG/src/io -I$ENG/src/pipeline -I$ENG/src/desktop -I$ENG/third_party/volk -I$ENG/third_party -I$GEN_INC -I$PREFIX/include"
+INCS="-I$SYS/usr/include/c++/v1 -I$SYS/usr/include -I$ENG/include -I$ENG/src -I$ENG/src/core -I$ENG/src/gpu -I$ENG/src/io -I$ENG/src/pipeline -I$ENG/src/desktop -I$ENG/third_party/volk -I$ENG/third_party -I$GEN_INC -Iapp/src/main/cpp/print_frame -I$PREFIX/include"
 DEFS="-D__ANDROID__ -DANDROID -DSPK_VULKAN_BACKEND=1 -DSPK_ANDROID_SYSTEM_VULKAN=1"
 mkdir -p app/build/native
 # `build-engine.sh engine raw_decoder` rebuilds just those translation units;

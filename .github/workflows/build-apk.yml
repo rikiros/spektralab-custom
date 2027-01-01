@@ -144,7 +144,9 @@ jobs:
               subprocess.run(["glslangValidator", "-V", "--target-env", "vulkan1.0", "-o", str(spv), str(comp)], check=True)
           PY
           python3 app/build/gen-stock-catalog.py
-          python3 tools/lensfun/gen_lenses.py || true
+          git clone --depth=1 https://github.com/lensfun/lensfun.git /tmp/src/lensfun
+          python3 tools/lensfun/gen_lenses.py /tmp/src/lensfun app/src/main/assets/lensfun/lenses.txt
+          touch app/src/main/assets/frames/.keep
 
       - name: Build Engine 1 (Vulkan), JNI, unpacker, libs, DEX, and signed custom APK
         run: |

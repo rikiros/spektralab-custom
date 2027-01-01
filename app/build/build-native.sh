@@ -34,7 +34,6 @@ $CXX $INCS $DEFS -c app/src/main/cpp/ai_denoise.cpp -o app/build/native/ai_denoi
 $CXX $INCS $DEFS -c app/src/main/cpp/lrglow.cpp -o app/build/native/lrglow.o
 $CXX $INCS $DEFS -c app/src/main/cpp/ultrahdr.cpp -o app/build/native/ultrahdr.o
 $CXX $INCS $DEFS -c app/src/main/cpp/print_frame/print_frame.cpp -o app/build/native/print_frame.o
-$CXX $INCS $DEFS -c app/src/main/cpp/print_frame/imprint_raster.cpp -o app/build/native/imprint_raster.o
 EXTRA_LIBS=""
 if [ -n "${ORT_LIB_DIR:-}" ]; then
   EXTRA_LIBS="-L$ORT_LIB_DIR -lonnxruntime"
