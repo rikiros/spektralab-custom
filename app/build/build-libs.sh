@@ -31,11 +31,11 @@ else
   cp "$PREFIX/lib/libraw.so"        "$DST"/
   cp "$PREFIX/lib/libraw_r.so"      "$DST"/
 fi
-cp "$PREFIX/lib/libjpeg.so.8"     "$DST"/libjpeg_8.so
-# Keep the private ABI/name LibRaw expects, without the 4-KiB Termux zlib.
-# The archive is NDK PIC code; link with API-24 shared stubs, never libc.a.
+cp "$PREFIX/lib/libjpeg.so.8"     "$DST"/libjpeg_8.so 2>/dev/null || cp "$PREFIX/lib/libjpeg.so" "$DST"/libjpeg_8.so
 ARCHLIB="$(dirname "$CXXLIB")"
-ld.lld -shared -soname libz_1.so -z max-page-size=16384 --no-undefined \
+LD_LLD="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/ld.lld"
+if [ ! -x "$LD_LLD" ]; then LD_LLD="ld.lld"; fi
+"$LD_LLD" -shared -soname libz_1.so -z max-page-size=16384 --no-undefined \
   --hash-style=both --build-id=sha1 "$ARCHLIB/24/crtbegin_so.o" \
   --whole-archive "$ARCHLIB/libz.a" --no-whole-archive -L"$ARCHLIB/24" -lc -ldl \
   "$ARCHLIB/24/crtend_so.o" -o "$DST/libz_1.so"
@@ -96,10 +96,12 @@ PY
 # objects still carry .symtab. Neither is loadable state: the crash handler
 # resolves frames through .dynsym, which strip keeps. This is 1.9 MiB of the
 # package for nothing.
-for f in "$DST"/*.so; do strip --strip-all "$f"; done
+LLVM_STRIP="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/llvm-strip"
+if [ ! -x "$LLVM_STRIP" ]; then LLVM_STRIP="strip"; fi
+for f in "$DST"/*.so; do "$LLVM_STRIP" --strip-all "$f"; done
 
 python3 app/build/clear-runpath.py "$DST"/*.so
-python3 app/build/check-libs.py "$DST"
+python3 app/build/check-libs.py --ndk "$NDK" "$DST"
 
 echo '--- staged ---'
 ls -l "$DST"

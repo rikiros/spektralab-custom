@@ -112,7 +112,8 @@ KEY_PASS="${SPK_KEY_PASS:-android}"
 KEY_ALIAS="${SPK_KEY_ALIAS:-androiddebugkey}"
 apksigner sign --ks "$KS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
   --ks-key-alias "$KEY_ALIAS" --v1-signing-enabled true "$TMP"
-python3 "$ROOT/app/build/check-libs.py" "$TMP"
+NDK="${ANDROID_NDK:-$HOME/Android/Sdk/ndk/28.2.13676358}"
+python3 "$ROOT/app/build/check-libs.py" --ndk "$NDK" "$TMP"
 if [ -d "${SPK_ENGINE:-$HOME/SpektraLab-android-adreno/engine}" ]; then
   python3 "$ROOT/app/build/check-apk-assets.py" "$TMP" "${SPK_ENGINE:-$HOME/SpektraLab-android-adreno/engine}"
 fi

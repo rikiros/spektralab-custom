@@ -9,7 +9,7 @@ on:
       ort_version:
         description: "ONNX Runtime Android version for Tier 2 RawNIND AI RAW Denoise"
         required: false
-        default: "1.20.1"
+        default: "1.22.0"
 
 jobs:
   verify-and-build:
@@ -17,7 +17,7 @@ jobs:
     env:
       ANDROID_SDK: /usr/local/lib/android/sdk
       ANDROID_NDK_VERSION: 28.2.13676358
-      ORT_VERSION: ${{ inputs.ort_version || '1.20.1' }}
+      ORT_VERSION: ${{ inputs.ort_version || '1.22.0' }}
       SPK_APP_ID: app.spektralab.custom
       SPK_COPY_TO_DOWNLOAD: "0"
     steps:
@@ -35,10 +35,12 @@ jobs:
         run: |
           yes | "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-36" \
+            "build-tools;34.0.0" \
             "build-tools;36.0.0" \
             "ndk;${ANDROID_NDK_VERSION}"
           echo "ANDROID_NDK=$ANDROID_SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
           echo "$ANDROID_SDK/build-tools/36.0.0" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK/build-tools/34.0.0" >> "$GITHUB_PATH"
 
       - name: Run C++ unit tests (DNG Opcodes + VST Wavelet + AI Anti-Plastic Blend)
         run: |
@@ -71,9 +73,12 @@ jobs:
             -o /tmp/ort/ort.aar
           unzip -q /tmp/ort/ort.aar -d /tmp/ort/unpacked
           mkdir -p app/build/native
-          cp /tmp/ort/unpacked/jni/arm64-v8a/libonnxruntime.so app/build/native/
-          echo "ORT_INCLUDE_DIR=/tmp/ort/unpacked/headers" >> "$GITHUB_ENV"
+          ORT_SO=$(find /tmp/ort/unpacked -path '*arm64-v8a*' -name 'libonnxruntime.so' | head -n 1)
+          ORT_HDR=$(dirname "$(find /tmp/ort/unpacked -name 'onnxruntime_c_api.h' | head -n 1)")
+          cp "$ORT_SO" app/build/native/libonnxruntime.so
+          echo "ORT_INCLUDE_DIR=$ORT_HDR" >> "$GITHUB_ENV"
           echo "ORT_LIB_DIR=$GITHUB_WORKSPACE/app/build/native" >> "$GITHUB_ENV"
+          echo "ORT staged: $ORT_SO (headers: $ORT_HDR)"
 
       - name: Cross-compile arm64-v8a deps (libjpeg-turbo, lcms2, patched LibRaw)
         run: |
@@ -122,10 +127,22 @@ jobs:
         run: |
           mkdir -p app/src/main/assets/resources/vulkan app/src/main/assets/frames app/src/main/assets/lensfun app/src/main/assets/fonts
           cp -a "$SPK_ENGINE/resources/." app/src/main/assets/resources/
-          for f in "$SPK_ENGINE"/src/shaders/vulkan/*.comp; do
-            name="$(basename "$f" .comp)"
-            glslangValidator -V --target-env vulkan1.0 -o "app/src/main/assets/resources/vulkan/${name}.spv" "$f"
-          done
+          # Compile only the exact runtime SPIR-V modules declared in vulkan_gpu.cpp kKernels[]
+          python3 - "$SPK_ENGINE" <<'PY'
+          from pathlib import Path
+          import re, subprocess, sys
+          eng = Path(sys.argv[1])
+          src = (eng / "src/gpu/vulkan_gpu.cpp").read_text()
+          block = src.split("constexpr KernelSpec kKernels[] = {", 1)[1].split("};", 1)[0]
+          names = sorted(set(re.findall(r'\{\s*"(spk_[A-Za-z0-9_]+)"', block)))
+          print(f"Compiling {len(names)} Vulkan runtime kernels...")
+          out_dir = Path("app/src/main/assets/resources/vulkan")
+          out_dir.mkdir(parents=True, exist_ok=True)
+          for n in names:
+              comp = eng / "src/shaders/vulkan" / f"{n}.comp"
+              spv = out_dir / f"{n}.spv"
+              subprocess.run(["glslangValidator", "-V", "--target-env", "vulkan1.0", "-o", str(spv), str(comp)], check=True)
+          PY
           python3 app/build/gen-stock-catalog.py
           python3 tools/lensfun/gen_lenses.py || true
 
