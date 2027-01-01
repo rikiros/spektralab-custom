@@ -2190,3 +2190,20 @@ SHA-256 一致	SHA-256 verified
 会从照片栏移除这些照片（文件本身不动）。	These photos will be removed from the filmstrip (their files stay).
 正在处理照片，稍后再删除	Busy with another photo — delete again in a moment
 这不是照片：%s（请选择照片或 RAW 文件）	This is not a photograph: %s (choose a photo or RAW file)
+自动显影	Auto-Develop
+大师风格	Masters
+偷师参考	Match Look
+细节·降噪	Detail & Lens
+12 位	12 Looks
+选图	Pick Photo
+防塑料感双层降噪 / ANTI-PLASTIC DENOISE	ANTI-PLASTIC DENOISE
+色差 R / CA Red	CA Red
+色差 B / CA Blue	CA Blue
+镜头暗角 / Lens Vignette	Lens Vignette
+垂直透视 / Keystone V	Keystone V
+水平透视 / Keystone H	Keystone H
+VST 彩噪 / Chroma	VST Chroma
+VST 明度 / Luma	VST Luma
+质感保留 / Detail Keep	Detail Keep
+AI 彩噪混合 / AI Chroma	AI Chroma
+AI 明度混合 / AI Luma	AI Luma

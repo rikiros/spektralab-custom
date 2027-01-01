@@ -3997,6 +3997,7 @@ public class MainActivity extends Activity {
     private float caRed = 0f, caBlue = 0f;
     private float keystoneV = 0f, keystoneH = 0f;
     private float lensVignette = 0f;
+    private LinearLayout smartAssistRow;
     private static final int REQ_IMPORT_AI_MODEL = 9411;
     private static final int REQ_MATCH_LOOK_REF = 9412;
 
@@ -25996,12 +25997,15 @@ public class MainActivity extends Activity {
         gridLp.bottomMargin = dp(8);
         page.addView(toneGrid, gridLp);
 
-        // Smart Film Assist row: 1-tap Auto-Develop, Famous Film Photographers, and Reference Look Matcher.
+        // Smart Film Assist row: 1-tap Auto-Develop, Famous Film Photographers,
+        // Reference Look Matcher, and direct shortcut to Detail & Lens (viewPages[3]).
         final LinearLayout smartRow = new LinearLayout(this);
         smartRow.setOrientation(LinearLayout.HORIZONTAL);
+        smartAssistRow = smartRow;
         choiceCell(smartRow, "自动显影", "Auto", tv -> runAutoDevelop());
         choiceCell(smartRow, "大师风格", "12 位", tv -> showMastersPicker());
-        choiceCell(smartRow, "偷师参考", "选图", tv -> launchReferenceLookMatcher());
+        choiceCell(smartRow, "偷师参考", "Match", tv -> launchReferenceLookMatcher());
+        choiceCell(smartRow, "细节·降噪", "Lens", tv -> showViewPage(3));
         final LinearLayout.LayoutParams smartLp = new LinearLayout.LayoutParams(-1, dp(46));
         smartLp.bottomMargin = dp(15);
         page.addView(smartRow, smartLp);
@@ -37231,6 +37235,31 @@ public class MainActivity extends Activity {
         }
         // The switch decides the dials, not the page lock.
         refreshGlowVars();
+        // Also keep Smart Film Assist (Auto-Develop / Masters / Match Look / Detail shortcut)
+        // and the Detail & Lens page (viewPages[3], which operates at linear RAW decode before
+        // film simulation) unlocked as soon as any photo is loaded.
+        if (smartAssistRow != null) {
+            setEnabledDeep(smartAssistRow, live);
+            if (live) {
+                View sv = smartAssistRow;
+                while (sv != null && sv != viewRoot) {
+                    sv.setAlpha(1f);
+                    final android.view.ViewParent sp = sv.getParent();
+                    sv = (sp instanceof View) ? (View) sp : null;
+                }
+            }
+        }
+        if (viewPages != null && viewPages.length > 3 && viewPages[3] != null) {
+            setEnabledDeep(viewPages[3], live);
+            if (live) {
+                View dv = viewPages[3];
+                while (dv != null && dv != viewRoot) {
+                    dv.setAlpha(1f);
+                    final android.view.ViewParent dpv = dv.getParent();
+                    dv = (dpv instanceof View) ? (View) dpv : null;
+                }
+            }
+        }
     }
 
     /** Take the RENDERING plate off the canvas. Safe to call twice. */

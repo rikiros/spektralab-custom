@@ -126,10 +126,50 @@ jobs:
           echo "SPK_DEPS_PREFIX=$DEPS" >> "$GITHUB_ENV"
           echo "PREFIX=$DEPS" >> "$GITHUB_ENV"
 
-      - name: Prepare Vulkan shaders & Engine 1 spectral resources
+      - name: Prepare Vulkan shaders & full Engine 1 spectral resources (134 profiles + presets + fonts + frames)
         run: |
-          mkdir -p app/src/main/assets/resources/vulkan app/src/main/assets/frames app/src/main/assets/lensfun app/src/main/assets/fonts
+          mkdir -p app/src/main/assets/resources/vulkan app/src/main/assets/frames app/src/main/assets/lensfun app/src/main/assets/fonts app/src/main/assets/recipes app/src/main/assets/licenses
+          # Start from upstream engine resources, then overlay the complete Engine 1 pack-core
+          # (134 Vulkan film & paper profiles, print frames, fonts, original recipes/index.json)
+          # from the official GPL-3.0/CC-BY-SA-4.0 v1.7.8gn release APK (zero fotufilm assets).
           cp -a "$SPK_ENGINE/resources/." app/src/main/assets/resources/
+          curl -fsSL -o /tmp/og-1.7.8gn.apk \
+            "https://github.com/SAINTTaiYi/SpektraLab-Android/releases/download/v1.7.8gn/SpektraLab-1.7.8gn-arm64-v8a.apk"
+          python3 - /tmp/og-1.7.8gn.apk app/src/main/assets <<'PY'
+          import lzma, struct, sys, zipfile
+          from pathlib import Path
+          apk = Path(sys.argv[1])
+          dst = Path(sys.argv[2])
+          with zipfile.ZipFile(apk) as z:
+              # Extract plain Engine 1 assets: fonts, recipes/index.json, licenses (skip fotufilm entirely)
+              for n in z.namelist():
+                  if n.startswith(("assets/fonts/", "assets/recipes/", "assets/licenses/")):
+                      rel = n[len("assets/"):]
+                      out = dst / rel
+                      out.parent.mkdir(parents=True, exist_ok=True)
+                      out.write_bytes(z.read(n))
+              # Unpack Engine 1 pack-core.lz (134 Vulkan profiles, frames, lensfun, spectral constants)
+              raw = lzma.decompress(z.read("assets/pack-core.lz"))
+              assert raw[:8] == b"SPKPACK1"
+              ver, count = struct.unpack_from("<II", raw, 8)
+              off = 16
+              entries = []
+              for _ in range(count):
+                  nlen, = struct.unpack_from("<H", raw, off); off += 2
+                  rel = raw[off:off+nlen].decode("utf-8"); off += nlen
+                  sz, crc = struct.unpack_from("<QI", raw, off); off += 12
+                  entries.append((rel, sz))
+              for rel, sz in entries:
+                  blob = raw[off:off+sz]; off += sz
+                  if rel.startswith("resources/DI/"):
+                      continue
+                  out = dst / rel
+                  out.parent.mkdir(parents=True, exist_ok=True)
+                  out.write_bytes(blob)
+          profiles = sorted((dst / "resources/profiles").glob("*.json"))
+          print(f"Restored {len(profiles)} Vulkan Engine 1 profiles + fonts + frames + recipes/index.json from v1.7.8gn")
+          PY
+          rm -f /tmp/og-1.7.8gn.apk
           # Compile only the exact runtime SPIR-V modules declared in vulkan_gpu.cpp kKernels[]
           python3 - "$SPK_ENGINE" <<'PY'
           from pathlib import Path
@@ -147,9 +187,6 @@ jobs:
               subprocess.run(["glslangValidator", "-V", "--target-env", "vulkan1.0", "-o", str(spv), str(comp)], check=True)
           PY
           python3 app/build/gen-stock-catalog.py
-          git clone --depth=1 https://github.com/lensfun/lensfun.git /tmp/src/lensfun
-          python3 tools/lensfun/gen_lenses.py /tmp/src/lensfun app/src/main/assets/lensfun/lenses.txt
-          touch app/src/main/assets/frames/.keep
 
       - name: Build Engine 1 (Vulkan), JNI, unpacker, libs, DEX, and signed custom APK
         run: |
