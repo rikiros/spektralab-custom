@@ -598,16 +598,22 @@ static jlong open_raw_impl(JNIEnv* env, jlong engineHandle, jstring filePath,
     img.height = raw.height;
     img.channels = 3;
     
-    const char* params = nullptr;
+    std::string filtered_params;
+    const char* params_ptr = nullptr;
     if (paramsJson) {
-        params = env->GetStringUTFChars(paramsJson, nullptr);
+        const char* raw_p = env->GetStringUTFChars(paramsJson, nullptr);
+        if (raw_p) {
+            filtered_params = spk_shim::filter_params_json(raw_p);
+            params_ptr = filtered_params.c_str();
+            env->ReleaseStringUTFChars(paramsJson, raw_p);
+        }
     }
     
     char* open_json = nullptr;
     spk_session* session = nullptr;
     const auto t_open0 = std::chrono::steady_clock::now();
     try {
-        session = spk_open(engine, &img, params, &open_json);
+        session = spk_open(engine, &img, params_ptr, &open_json);
     } SPK_GUARD(env, "spk_open")
     if (trace_raw)
         std::fprintf(stderr,
@@ -619,7 +625,6 @@ static jlong open_raw_impl(JNIEnv* env, jlong engineHandle, jstring filePath,
                              std::chrono::steady_clock::now() - t_open0).count(),
                      raw.width, raw.height, raw.rgb.size() * sizeof(float) >> 20);
     
-    if (paramsJson) env->ReleaseStringUTFChars(paramsJson, params);
     if (open_json) spk_string_free(open_json);
     
     if (!session) {

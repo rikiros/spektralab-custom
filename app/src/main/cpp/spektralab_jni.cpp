@@ -378,6 +378,7 @@ JNI(jlong, nativeCreateEngine)(JNIEnv* env, jclass, jstring resourcesDir) {
                       (why && *why) ? why : "no reason reported");
         return 0;
     }
+    spk_shim::init_schema_keys(engine);
     return reinterpret_cast<jlong>(engine);
 }
 
@@ -742,8 +743,9 @@ JNI(void, nativeSetParams)(JNIEnv* env, jclass, jlong sessionHandle, jstring par
     if (!session) { throw_runtime(env, "session is null"); return; }
     const char* json = env->GetStringUTFChars(paramsJson, nullptr);
     if (!json) { throw_runtime(env, "paramsJson is null"); return; }
-    spk_status st = spk_set_params(session, json, nullptr);
+    const std::string filtered = spk_shim::filter_params_json(json);
     env->ReleaseStringUTFChars(paramsJson, json);
+    spk_status st = spk_set_params(session, filtered.c_str(), nullptr);
     if (st != SPK_OK) throw_status(env, st);
 }
 

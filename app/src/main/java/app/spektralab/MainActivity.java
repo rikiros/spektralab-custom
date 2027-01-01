@@ -25451,7 +25451,7 @@ public class MainActivity extends Activity {
         // A dead page with no explanation is what made a user ask for a "no
         // film mode"; he read the silence as a missing feature. This line is the
         // cheap half of that answer.
-        viewLockNote = label("选一张胶片后可用 · 只有「效果 → 发光」不需要胶片",
+        viewLockNote = label("选一张胶片后可用全部光学项 · 「细节·镜头」与上方智能工具现在即可使用",
                 8.5f, UI_MUTED, tfHan);
         viewLockNote.setPadding(dp(2), dp(4), dp(2), dp(8));
         panel.addView(viewLockNote, new LinearLayout.LayoutParams(-1, -2));
@@ -25494,8 +25494,8 @@ public class MainActivity extends Activity {
     // with a five-slot list is an AIOOBE while the panel is being built.
     private final CappedScroll[] viewScrolls = new CappedScroll[7];
 
-    /** The six sub-pages of 光学, in the strip above the tool bar. */
-    private static final String[] VIEW_PAGE_NAMES = {"亮度", "颜色", "效果", "细节"};
+    /** The four sub-pages of 光学, in the strip above the tool bar. */
+    private static final String[] VIEW_PAGE_NAMES = {"亮度", "颜色", "效果", "细节·镜头"};
 
     /** Which tool screen is open (4 曲线 / 5 分级 / 6 混色), or -1. */
     private int toolPage = -1;
@@ -27812,6 +27812,16 @@ public class MainActivity extends Activity {
                 printRow("散射半径");
                 break;
             case 5:   // 镜头
+                final LinearLayout lensJumpRow = new LinearLayout(this);
+                lensJumpRow.setOrientation(LinearLayout.HORIZONTAL);
+                choiceCell(lensJumpRow, "RAW 镜头与双层降噪", "打开 Detail & Lens", tv -> {
+                    setTab(2);
+                    setPanelCollapsed(false);
+                    showViewPage(3);
+                });
+                final LinearLayout.LayoutParams ljLp = new LinearLayout.LayoutParams(-1, dp(46));
+                ljLp.bottomMargin = dp(10);
+                printBody.addView(lensJumpRow, ljLp);
                 printRow("镜头模糊");
                 printRow("扫描仪模糊");
                 addChoice(printBody, "镜头滤镜",
@@ -37237,12 +37247,13 @@ public class MainActivity extends Activity {
         refreshGlowVars();
         // Also keep Smart Film Assist (Auto-Develop / Masters / Match Look / Detail shortcut)
         // and the Detail & Lens page (viewPages[3], which operates at linear RAW decode before
-        // film simulation) unlocked as soon as any photo is loaded.
+        // film simulation) fully enabled AND scrollable as soon as any photo is loaded.
         if (smartAssistRow != null) {
             setEnabledDeep(smartAssistRow, live);
             if (live) {
                 View sv = smartAssistRow;
                 while (sv != null && sv != viewRoot) {
+                    sv.setEnabled(true);
                     sv.setAlpha(1f);
                     final android.view.ViewParent sp = sv.getParent();
                     sv = (sp instanceof View) ? (View) sp : null;
@@ -37254,6 +37265,7 @@ public class MainActivity extends Activity {
             if (live) {
                 View dv = viewPages[3];
                 while (dv != null && dv != viewRoot) {
+                    dv.setEnabled(true);
                     dv.setAlpha(1f);
                     final android.view.ViewParent dpv = dv.getParent();
                     dv = (dpv instanceof View) ? (View) dpv : null;
