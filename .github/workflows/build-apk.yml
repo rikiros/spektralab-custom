@@ -91,13 +91,13 @@ jobs:
           export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
           export PATH="$TOOLCHAIN/bin:$PATH"
 
-          # libjpeg-turbo (SONAME libjpeg.so.8)
+          # libjpeg-turbo (SONAME libjpeg_8.so, hide compiler-rt builtins so __emutls isn't exported)
           git clone --depth=1 --branch 3.0.4 https://github.com/libjpeg-turbo/libjpeg-turbo.git /tmp/src/libjpeg-turbo
           cmake -S /tmp/src/libjpeg-turbo -B /tmp/src/build-jpeg -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
             -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
             -DWITH_JPEG8=ON -DENABLE_SHARED=ON -DENABLE_STATIC=OFF \
-            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-soname,libjpeg_8.so -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384" \
             -DCMAKE_INSTALL_PREFIX="$DEPS"
           cmake --build /tmp/src/build-jpeg --target install
           ln -sf libjpeg.so "$DEPS/lib/libjpeg.so.8" || true
@@ -105,7 +105,8 @@ jobs:
           # lcms2
           git clone --depth=1 --branch lcms2.16 https://github.com/mm2/Little-CMS.git /tmp/src/lcms2
           cd /tmp/src/lcms2 && ./configure --host=aarch64-linux-android --prefix="$DEPS" --enable-shared --disable-static \
-            LDFLAGS="-Wl,-z,max-page-size=16384"
+            CFLAGS="-O2 -mno-outline-atomics" \
+            LDFLAGS="-Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384"
           make -j"$(nproc)" install
 
           # LibRaw with SpektraLab HE sniff patch
@@ -115,7 +116,8 @@ jobs:
           autoreconf -fi
           ./configure --host=aarch64-linux-android --prefix="$DEPS" \
             --disable-openmp --disable-examples --enable-jpeg --enable-lcms \
-            CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib -Wl,-z,max-page-size=16384"
+            CFLAGS="-O2 -mno-outline-atomics" CXXFLAGS="-O2 -mno-outline-atomics" \
+            CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384"
           make -j"$(nproc)" install
           mkdir -p "$GITHUB_WORKSPACE/app/build/native"
           cp "$DEPS/lib/libraw.so" "$DEPS/lib/libraw_r.so" "$GITHUB_WORKSPACE/app/build/native/"
