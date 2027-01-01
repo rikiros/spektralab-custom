@@ -38,7 +38,7 @@ inline void spk_export_stage(spk_session*, const char*) {}
 inline void spk_keep_float_result(spk_session*, int) {}
 
 inline spk_status spk_copy_float_range(spk_session*, float*, uint32_t, uint32_t) {
-    return SPK_ERR_INVALID_ARGUMENT;
+    return SPK_ERR_INVALID_ARG;
 }
 
 inline spk_session* spk_open_rgb_rows(spk_engine* engine, uint32_t width, uint32_t height,
@@ -73,7 +73,7 @@ inline spk_status spk_render_export(spk_session* session, const char* tier, spk_
 inline spk_status spk_render_export_rows(spk_session* session, const char* tier,
                                          spk_rgba16_row_sink_fn sink, void* context,
                                          spk_result* out) {
-    if (!session || !sink || !out) return SPK_ERR_INVALID_ARGUMENT;
+    if (!session || !sink || !out) return SPK_ERR_INVALID_ARG;
     spk_result tmp{};
     const spk_status st = spk_render(session, tier, &tmp);
     if (st != SPK_OK) return st;
