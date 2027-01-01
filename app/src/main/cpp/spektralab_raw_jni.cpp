@@ -22,6 +22,7 @@
 #endif
 
 #include "spektrafilm/spk_engine.h"
+#include "engine_compat_shim.hpp"
 #include <libraw/libraw.h>
 #include <dlfcn.h>
 
@@ -122,9 +123,18 @@ static std::mutex g_raw_cache_mutex;
 // `UnsatisfiedLinkError` and both controls did nothing at all. Strength 0 is
 // the structural bypass, which is also the default, so an app that never
 // touches them decodes exactly as before.
+struct LocalCaptureSharpenParams {
+    double strength = 0.0;
+    double radius = 0.0;
+    double threshold = 0.35;
+};
+struct LocalDenoiseParams {
+    double strength = 0.0;
+    double luma = 0.6;
+};
 static std::mutex g_pre_mutex;
-static spk::io::CaptureSharpenParams g_capture_sharpen;   // strength 0 = bypass
-static spk::io::DenoiseParams g_denoise;                  // strength 0 = bypass
+static LocalCaptureSharpenParams g_capture_sharpen;       // strength 0 = bypass
+static LocalDenoiseParams g_denoise;                      // strength 0 = bypass
 static spk_denoise::VstDenoiseParams g_vst_denoise;       // chroma/luma 0 = bypass
 static spk_ai_denoise::AiBlendParams g_ai_blend;          // enabled false = bypass
 
@@ -197,17 +207,52 @@ static void compute_linear_scene_stats(const float* rgb, uint32_t w, uint32_t h,
     out[11] = meta.is_linear_dng ? 1.0f : 0.0f;
 }
 
+// Linear-domain edge-gated Richardson-Lucy-style capture sharpening (pre-halation/grain).
+static void apply_linear_capture_sharpen(float* rgb, uint32_t w, uint32_t h,
+                                         const LocalCaptureSharpenParams& cs) {
+    if (!rgb || w < 5 || h < 5 || cs.strength <= 1e-4) return;
+    const float amt = std::clamp(float(cs.strength), 0.0f, 1.5f) * 0.65f;
+    const float thr = std::clamp(float(cs.threshold), 0.0f, 1.0f) * 0.02f;
+    const int rad = (cs.radius > 1.0) ? 2 : 1;
+    std::vector<float> orig(rgb, rgb + size_t(w) * h * 3u);
+    for (uint32_t y = rad; y + rad < h; ++y) {
+        for (uint32_t x = rad; x + rad < w; ++x) {
+            const float* c = orig.data() + (size_t(y) * w + x) * 3u;
+            float* dst = rgb + (size_t(y) * w + x) * 3u;
+            const float cy = 0.25f * c[0] + 0.5f * c[1] + 0.25f * c[2];
+            const float* l = orig.data() + (size_t(y) * w + (x - rad)) * 3u;
+            const float* r = orig.data() + (size_t(y) * w + (x + rad)) * 3u;
+            const float* u = orig.data() + (size_t(y - rad) * w + x) * 3u;
+            const float* d = orig.data() + (size_t(y + rad) * w + x) * 3u;
+            const float ny = 0.25f * ((0.25f * l[0] + 0.5f * l[1] + 0.25f * l[2]) +
+                                      (0.25f * r[0] + 0.5f * r[1] + 0.25f * r[2]) +
+                                      (0.25f * u[0] + 0.5f * u[1] + 0.25f * u[2]) +
+                                      (0.25f * d[0] + 0.5f * d[1] + 0.25f * d[2]));
+            const float diff = cy - ny;
+            if (std::fabs(diff) <= thr) continue;
+            const float delta = std::clamp(diff * amt, -0.25f * (cy + 0.02f), 0.25f * (cy + 0.02f));
+            dst[0] = std::max(0.0f, c[0] + delta);
+            dst[1] = std::max(0.0f, c[1] + delta);
+            dst[2] = std::max(0.0f, c[2] + delta);
+        }
+    }
+}
+
 static void apply_custom_raw_stages(const std::string& path_str,
                                     std::vector<float>& rgb,
                                     uint32_t width, uint32_t height,
                                     int raw_flip,
                                     float scene_stats_out[12],
                                     bool& has_stats_out) {
+    LocalCaptureSharpenParams cs{};
+    LocalDenoiseParams legacy_dn{};
     spk_denoise::VstDenoiseParams vst{};
     spk_ai_denoise::AiBlendParams ai{};
     CustomLensParams lens{};
     {
         std::lock_guard<std::mutex> lock(g_pre_mutex);
+        cs = g_capture_sharpen;
+        legacy_dn = g_denoise;
         vst = g_vst_denoise;
         ai = g_ai_blend;
         lens = g_lens_custom;
@@ -229,7 +274,16 @@ static void apply_custom_raw_stages(const std::string& path_str,
     compute_linear_scene_stats(rgb.data(), width, height, dng_meta, scene_stats_out);
     has_stats_out = true;
 
+    // 3b. Linear-domain capture sharpening (if enabled).
+    if (cs.strength > 1e-4) {
+        apply_linear_capture_sharpen(rgb.data(), width, height, cs);
+    }
+
     // 4. Tier 1: Anti-plastic VST wavelet chroma/luma denoise (only when user moves sliders > 0).
+    if (legacy_dn.strength > 1e-4 && vst.chroma_strength <= 1e-4f && vst.luma_strength <= 1e-4f) {
+        vst.chroma_strength = float(legacy_dn.strength);
+        vst.luma_strength = float(legacy_dn.strength * legacy_dn.luma);
+    }
     if (vst.chroma_strength > 1e-4f || vst.luma_strength > 1e-4f) {
         if (parsed_dng && dng_meta.noise_profile.present) {
             vst.noise_shot = dng_meta.noise_profile.shot;
@@ -281,7 +335,7 @@ static void apply_custom_raw_stages(const std::string& path_str,
 }
 
 /** A copy for this decode; the mutex is only held long enough to copy two PODs. */
-static void decode_pre_params(spk::io::CaptureSharpenParams* cs, spk::io::DenoiseParams* dn) {
+static void decode_pre_params(LocalCaptureSharpenParams* cs, LocalDenoiseParams* dn) {
     std::lock_guard<std::mutex> lock(g_pre_mutex);
     *cs = g_capture_sharpen;
     *dn = g_denoise;
@@ -463,14 +517,9 @@ static jlong open_raw_impl(JNIEnv* env, jlong engineHandle, jstring filePath,
     bool ok;
     const std::string path_str(path);
     {
-        spk::io::CaptureSharpenParams cs{};
-        spk::io::DenoiseParams dn{};
-        decode_pre_params(&cs, &dn);
         std::lock_guard<std::mutex> lock(g_raw_cache_mutex);
         ok = g_raw_cache.decode(path, user_mul, raw, error,
-                                size_t(maxPixels > 0 ? maxPixels : 0),
-                                cs.strength > 0.0 ? &cs : nullptr,
-                                dn.strength > 0.0 ? &dn : nullptr);
+                                size_t(maxPixels > 0 ? maxPixels : 0));
     }
     env->ReleaseStringUTFChars(filePath, path);
     const double decode_ms = std::chrono::duration<double, std::milli>(
@@ -711,14 +760,9 @@ JNI(jlong, nativeOpenRawRows)(JNIEnv* env, jclass, jlong engineHandle, jstring f
     const std::string path_str(path);
     bool ok;
     {
-        spk::io::CaptureSharpenParams cs{};
-        spk::io::DenoiseParams dn{};
-        decode_pre_params(&cs, &dn);
         std::lock_guard<std::mutex> lock(g_raw_cache_mutex);
         ok = g_raw_cache.decode(path, nullptr, raw, error,
-                                size_t(maxPixels > 0 ? maxPixels : 0),
-                                cs.strength > 0.0 ? &cs : nullptr,
-                                dn.strength > 0.0 ? &dn : nullptr);
+                                size_t(maxPixels > 0 ? maxPixels : 0));
     }
     env->ReleaseStringUTFChars(filePath, path);
     if (!ok) {

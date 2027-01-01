@@ -44,6 +44,7 @@ for src in \
   gpu/vulkan_gpu ; do
   name=$(basename "$src")
   if [ -n "$ONLY" ] && ! echo " $ONLY " | grep -q " $name "; then continue; fi
+  if [ ! -f "$ENG/src/$src.cpp" ]; then echo "  (skip optional $src.cpp)"; continue; fi
   $CXX $INCS $DEFS -c "$ENG/src/$src.cpp" -o "app/build/native/$name.o"
   echo "  $name"
 done

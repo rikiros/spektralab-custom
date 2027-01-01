@@ -50,6 +50,7 @@
 #endif
 
 #include "spektrafilm/spk_engine.h"
+#include "engine_compat_shim.hpp"
 #include "io/image_writer.hpp"
 #include "export_metadata.hpp"
 #include "print_frame/print_frame.hpp"
