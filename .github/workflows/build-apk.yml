@@ -27,7 +27,7 @@ jobs:
       - name: Install system build tools & JDK 17
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build xz-utils glslang-tools autoconf automake libtool pkg-config nasm unzip curl python3
+          sudo apt-get install -y cmake ninja-build xz-utils glslang-tools autoconf automake libtool pkg-config nasm unzip curl python3 patchelf
           java -version
           javac -version
 
@@ -100,6 +100,7 @@ jobs:
             -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-soname,libjpeg_8.so -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384" \
             -DCMAKE_INSTALL_PREFIX="$DEPS"
           cmake --build /tmp/src/build-jpeg --target install
+          patchelf --set-soname libjpeg_8.so "$DEPS/lib/libjpeg.so"
           ln -sf libjpeg.so "$DEPS/lib/libjpeg.so.8" || true
 
           # lcms2
