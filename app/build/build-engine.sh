@@ -1,15 +1,19 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 # Compile every engine translation unit for Android/arm64 with one flag set.
-# Kept separate from build-native.sh (which only does the JNI + link) so a
-# stale engine .o can never sneak into the APK again.
 set -e
-cd "$HOME/SpektraLab-apk"
-NDK="$HOME/Android/Sdk/ndk/28.2.13676358"
-SYS="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
-PREFIX=/data/data/com.termux/files/usr
-ENG="$HOME/SpektraLab-android-adreno/engine"
-CXX="clang++ --target=aarch64-linux-android24 -std=c++20 -O2 -fno-fast-math -ffp-contract=off -fPIC -nostdinc++"
-INCS="-I$SYS/usr/include/c++/v1 -I$SYS/usr/include -I$ENG/include -I$ENG/src -I$ENG/src/core -I$ENG/src/gpu -I$ENG/src/io -I$ENG/src/pipeline -I$ENG/src/desktop -I$ENG/third_party/volk -I$ENG/third_party -I$HOME/SpektraLab-android-adreno/build/adreno/engine/generated -I$PREFIX/include"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${SPK_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+cd "$ROOT"
+NDK="${ANDROID_NDK:-$HOME/Android/Sdk/ndk/28.2.13676358}"
+HOST_TAG="${SPK_NDK_HOST:-linux-x86_64}"
+SYS="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot"
+PREFIX="${SPK_DEPS_PREFIX:-/data/data/com.termux/files/usr}"
+ENG="${SPK_ENGINE:-$HOME/SpektraLab-android-adreno/engine}"
+GEN_INC="${SPK_ENGINE_GEN:-$ENG/../build/adreno/engine/generated}"
+CXX_BIN="${SPK_CXX:-$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/aarch64-linux-android24-clang++}"
+if [ ! -x "$CXX_BIN" ]; then CXX_BIN="clang++ --target=aarch64-linux-android24"; fi
+CXX="$CXX_BIN -std=c++20 -O2 -fno-fast-math -ffp-contract=off -fPIC"
+INCS="-I$SYS/usr/include/c++/v1 -I$SYS/usr/include -I$ENG/include -I$ENG/src -I$ENG/src/core -I$ENG/src/gpu -I$ENG/src/io -I$ENG/src/pipeline -I$ENG/src/desktop -I$ENG/third_party/volk -I$ENG/third_party -I$GEN_INC -I$PREFIX/include"
 DEFS="-D__ANDROID__ -DANDROID -DSPK_VULKAN_BACKEND=1 -DSPK_ANDROID_SYSTEM_VULKAN=1"
 mkdir -p app/build/native
 # `build-engine.sh engine raw_decoder` rebuilds just those translation units;

@@ -52,7 +52,7 @@
 #include "spektrafilm/spk_engine.h"
 #include "io/image_writer.hpp"
 #include "export_metadata.hpp"
-#include "print_frame.hpp"
+#include "print_frame/print_frame.hpp"
 #include "view_adjust.hpp"
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL \

@@ -1,0 +1,160 @@
+name: Build SpektraLab Custom (Vulkan-Only APK)
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      ort_version:
+        description: "ONNX Runtime Android version for Tier 2 RawNIND AI RAW Denoise"
+        required: false
+        default: "1.20.1"
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_SDK: /usr/local/lib/android/sdk
+      ANDROID_NDK_VERSION: 28.2.13676358
+      ORT_VERSION: ${{ inputs.ort_version || '1.20.1' }}
+      SPK_APP_ID: app.spektralab.custom
+      SPK_COPY_TO_DOWNLOAD: "0"
+    steps:
+      - name: Checkout SpektraLab Custom
+        uses: actions/checkout@v4
+
+      - name: Install system build tools & JDK 17
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build xz-utils glslang-tools autoconf automake libtool pkg-config nasm unzip curl python3
+          java -version
+          javac -version
+
+      - name: Setup Android SDK 36 & NDK r28
+        run: |
+          yes | "$ANDROID_SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK=$ANDROID_SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "$ANDROID_SDK/build-tools/36.0.0" >> "$GITHUB_PATH"
+
+      - name: Run C++ unit tests (DNG Opcodes + VST Wavelet + AI Anti-Plastic Blend)
+        run: |
+          clang++ -std=c++20 -O2 -Wall -Wextra \
+            -Iapp/src/main/cpp \
+            app/src/main/cpp/dng_opcodes.cpp \
+            app/src/main/cpp/vst_denoise.cpp \
+            app/src/main/cpp/ai_denoise.cpp \
+            tests/test_custom_pipeline.cpp \
+            -o /tmp/test_custom_pipeline -lm -ldl
+          /tmp/test_custom_pipeline
+
+      - name: Run Java contract tests & photographer recipe validation
+        run: |
+          bash tools/contract-tests/run.sh
+          python3 tests/validate_fork.py
+
+      - name: Checkout upstream SpektraLab Vulkan engine (445e314) & apply Android patch
+        run: |
+          git clone https://github.com/JamesQiu2005/SpektraLab.git "$HOME/SpektraLab-android-adreno"
+          cd "$HOME/SpektraLab-android-adreno"
+          git checkout 445e314
+          git apply "$GITHUB_WORKSPACE/patches/engine-android.patch"
+          echo "SPK_ENGINE=$HOME/SpektraLab-android-adreno/engine" >> "$GITHUB_ENV"
+
+      - name: Fetch ONNX Runtime Android AAR (arm64-v8a) for Tier 2 AI Denoise
+        run: |
+          mkdir -p /tmp/ort
+          curl -fsSL "https://repo1.maven.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/${ORT_VERSION}/onnxruntime-android-${ORT_VERSION}.aar" \
+            -o /tmp/ort/ort.aar
+          unzip -q /tmp/ort/ort.aar -d /tmp/ort/unpacked
+          mkdir -p app/build/native
+          cp /tmp/ort/unpacked/jni/arm64-v8a/libonnxruntime.so app/build/native/
+          echo "ORT_INCLUDE_DIR=/tmp/ort/unpacked/headers" >> "$GITHUB_ENV"
+          echo "ORT_LIB_DIR=$GITHUB_WORKSPACE/app/build/native" >> "$GITHUB_ENV"
+
+      - name: Cross-compile arm64-v8a deps (libjpeg-turbo, lcms2, patched LibRaw)
+        run: |
+          DEPS=/tmp/deps-arm64
+          mkdir -p "$DEPS" /tmp/src
+          TOOLCHAIN="$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64"
+          export CC="$TOOLCHAIN/bin/aarch64-linux-android24-clang"
+          export CXX="$TOOLCHAIN/bin/aarch64-linux-android24-clang++"
+          export AR="$TOOLCHAIN/bin/llvm-ar"
+          export RANLIB="$TOOLCHAIN/bin/llvm-ranlib"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+
+          # libjpeg-turbo (SONAME libjpeg.so.8)
+          git clone --depth=1 --branch 3.0.4 https://github.com/libjpeg-turbo/libjpeg-turbo.git /tmp/src/libjpeg-turbo
+          cmake -S /tmp/src/libjpeg-turbo -B /tmp/src/build-jpeg -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 \
+            -DWITH_JPEG8=ON -DENABLE_SHARED=ON -DENABLE_STATIC=OFF \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384" \
+            -DCMAKE_INSTALL_PREFIX="$DEPS"
+          cmake --build /tmp/src/build-jpeg --target install
+          ln -sf libjpeg.so "$DEPS/lib/libjpeg.so.8" || true
+
+          # lcms2
+          git clone --depth=1 --branch lcms2.16 https://github.com/mm2/Little-CMS.git /tmp/src/lcms2
+          cd /tmp/src/lcms2 && ./configure --host=aarch64-linux-android --prefix="$DEPS" --enable-shared --disable-static \
+            LDFLAGS="-Wl,-z,max-page-size=16384"
+          make -j"$(nproc)" install
+
+          # LibRaw with SpektraLab HE sniff patch
+          git clone --depth=1 --branch 0.21.3 https://github.com/LibRaw/LibRaw.git /tmp/src/libraw
+          cd /tmp/src/libraw
+          patch -p1 < "$GITHUB_WORKSPACE/app/build/libraw-he-sniff.patch" || true
+          autoreconf -fi
+          ./configure --host=aarch64-linux-android --prefix="$DEPS" \
+            --disable-openmp --disable-examples --enable-jpeg --enable-lcms \
+            CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib -Wl,-z,max-page-size=16384"
+          make -j"$(nproc)" install
+          mkdir -p "$GITHUB_WORKSPACE/app/build/native"
+          cp "$DEPS/lib/libraw.so" "$DEPS/lib/libraw_r.so" "$GITHUB_WORKSPACE/app/build/native/"
+
+          echo "SPK_DEPS_PREFIX=$DEPS" >> "$GITHUB_ENV"
+          echo "PREFIX=$DEPS" >> "$GITHUB_ENV"
+
+      - name: Prepare Vulkan shaders & Engine 1 spectral resources
+        run: |
+          mkdir -p app/src/main/assets/resources/vulkan app/src/main/assets/frames app/src/main/assets/lensfun app/src/main/assets/fonts
+          cp -a "$SPK_ENGINE/resources/." app/src/main/assets/resources/
+          for f in "$SPK_ENGINE"/src/shaders/vulkan/*.comp; do
+            name="$(basename "$f" .comp)"
+            glslangValidator -V --target-env vulkan1.0 -o "app/src/main/assets/resources/vulkan/${name}.spv" "$f"
+          done
+          python3 app/build/gen-stock-catalog.py
+          python3 tools/lensfun/gen_lenses.py || true
+
+      - name: Build Engine 1 (Vulkan), JNI, unpacker, libs, DEX, and signed custom APK
+        run: |
+          export SPK_ROOT="$GITHUB_WORKSPACE"
+          bash app/build/build-engine.sh
+          bash app/build/build-native.sh
+          bash app/build/build-pack.sh
+          bash app/build/build-hdiff.sh
+          bash app/build/build-libs.sh
+          bash app/build/build-dex.sh
+
+          if [ -n "${{ secrets.SPK_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.SPK_KEYSTORE_BASE64 }}" | base64 -d > "$GITHUB_WORKSPACE/release.keystore"
+            export SPK_KEYSTORE="$GITHUB_WORKSPACE/release.keystore"
+            export SPK_KS_PASS="${{ secrets.SPK_KS_PASS }}"
+            export SPK_KEY_PASS="${{ secrets.SPK_KEY_PASS }}"
+            export SPK_KEY_ALIAS="${{ secrets.SPK_KEY_ALIAS }}"
+          else
+            keytool -genkeypair -v -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+              -storepass android -alias androiddebugkey -keypass android \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=SpektraLabCustom,O=OpenSource,C=US"
+          fi
+          bash build-apk.sh
+
+      - name: Upload SpektraLab Custom APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SpektraLab-custom-arm64-apk
+          path: app/build/SpektraLab-custom.apk

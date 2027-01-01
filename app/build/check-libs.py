@@ -18,7 +18,7 @@ import zipfile
 
 PLATFORM = set('libc.so libm.so libdl.so liblog.so libandroid.so libjnigraphics.so '
                'libvulkan.so libEGL.so libGLESv3.so libGLESv2.so libz.so libstdc++.so'.split())
-ROOTS = {'libspektrafilm_engine.so', 'libfotufilmhost.so', 'libfotufilm_jni.so', 'libfotufilmcodecs.so'}
+ROOTS = {'libspektrafilm_engine.so'}
 
 
 def run(*args):

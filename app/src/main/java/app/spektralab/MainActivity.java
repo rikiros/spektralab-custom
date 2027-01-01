@@ -2601,6 +2601,16 @@ public class MainActivity extends Activity {
         float lensDistortion = 0f;
         /** vkdt's wavelet denoiser, as a soft threshold in band sigmas. */
         float denoiseStrength = 0f;
+        /** Tier 1 Anti-Plastic VST wavelet denoise (manual, default 0). */
+        float vstChromaDenoise = 0f, vstLumaDenoise = 0f;
+        float denoiseDetailRetention = 0.45f;
+        /** Tier 2 On-Demand RawNIND AI RAW Denoise (manual, default off). */
+        boolean aiDenoiseOn = false;
+        float aiChromaBlend = 0.90f, aiLumaBlend = 0.50f;
+        /** Linear-stage lateral CA, Keystone (V/H), and optical Lens Vignette (default 0). */
+        float caRed = 0f, caBlue = 0f;
+        float keystoneV = 0f, keystoneH = 0f;
+        float lensVignette = 0f;
         /** Filmulator's developer depletion: the negative's bath runs out. */
         float developerDepletion = 0f;
         /** RFC-023's remaining curve shape. */
@@ -2797,6 +2807,17 @@ public class MainActivity extends Activity {
             putNum(o, "csr", l.captureSharpenRadius);
             putNum(o, "ld", l.lensDistortion);
             putNum(o, "dn", l.denoiseStrength);
+            putNum(o, "vdc", l.vstChromaDenoise);
+            putNum(o, "vdl", l.vstLumaDenoise);
+            putNum(o, "ddr", l.denoiseDetailRetention);
+            o.put("aidn", l.aiDenoiseOn ? 1 : 0);
+            putNum(o, "aicb", l.aiChromaBlend);
+            putNum(o, "ailb", l.aiLumaBlend);
+            putNum(o, "car", l.caRed);
+            putNum(o, "cab", l.caBlue);
+            putNum(o, "ksv", l.keystoneV);
+            putNum(o, "ksh", l.keystoneH);
+            putNum(o, "lvg", l.lensVignette);
             putNum(o, "dd", l.developerDepletion);
             o.put("hlm", l.hlManual ? 1 : 0);
             putNum(o, "hlk", l.hlKnee);
@@ -3038,6 +3059,17 @@ public class MainActivity extends Activity {
         if (!(l.lensDistortion >= -100f && l.lensDistortion <= 100f)) l.lensDistortion = 0f;
         l.denoiseStrength = (float) o.optDouble("dn", 0.0);
         if (!(l.denoiseStrength >= 0f && l.denoiseStrength <= 2f)) l.denoiseStrength = 0f;
+        l.vstChromaDenoise = clampFloat((float) o.optDouble("vdc", 0.0), 0f, 2.5f);
+        l.vstLumaDenoise = clampFloat((float) o.optDouble("vdl", 0.0), 0f, 2.0f);
+        l.denoiseDetailRetention = clampFloat((float) o.optDouble("ddr", 0.45), 0f, 1.0f);
+        l.aiDenoiseOn = o.optInt("aidn", 0) != 0;
+        l.aiChromaBlend = clampFloat((float) o.optDouble("aicb", 0.90), 0f, 1.0f);
+        l.aiLumaBlend = clampFloat((float) o.optDouble("ailb", 0.50), 0f, 1.0f);
+        l.caRed = clampFloat((float) o.optDouble("car", 0.0), -1f, 1f);
+        l.caBlue = clampFloat((float) o.optDouble("cab", 0.0), -1f, 1f);
+        l.keystoneV = clampFloat((float) o.optDouble("ksv", 0.0), -1f, 1f);
+        l.keystoneH = clampFloat((float) o.optDouble("ksh", 0.0), -1f, 1f);
+        l.lensVignette = clampFloat((float) o.optDouble("lvg", 0.0), -1f, 1f);
         if (!(l.filmStrength >= 0f && l.filmStrength <= 1f)) l.filmStrength = 1f;
         l.developerDepletion = (float) o.optDouble("dd", 0.0);
         if (!(l.developerDepletion >= 0f && l.developerDepletion <= 4f))
@@ -3958,6 +3990,20 @@ public class MainActivity extends Activity {
 
     private static final float CAPTURE_SHARPEN_THRESHOLD = 0.35f;
     private float denoiseStrength = 0f;
+    private float vstChromaDenoise = 0f, vstLumaDenoise = 0f;
+    private float denoiseDetailRetention = 0.45f;
+    private boolean aiDenoiseOn = false;
+    private float aiChromaBlend = 0.90f, aiLumaBlend = 0.50f;
+    private float caRed = 0f, caBlue = 0f;
+    private float keystoneV = 0f, keystoneH = 0f;
+    private float lensVignette = 0f;
+    private static final int REQ_IMPORT_AI_MODEL = 9411;
+    private static final int REQ_MATCH_LOOK_REF = 9412;
+
+    private static float clampFloat(float v, float lo, float hi) {
+        if (Float.isNaN(v) || Float.isInfinite(v)) return lo;
+        return Math.max(lo, Math.min(hi, v));
+    }
     /** vkdt's own default: keep 40 % of the original luma, or texture goes plastic. */
     private static final float DENOISE_LUMA = 0.6f;
     /**
@@ -19304,6 +19350,17 @@ public class MainActivity extends Activity {
         look.captureSharpenRadius = captureSharpenRadius;
         look.lensDistortion = lensDistortion;
         look.denoiseStrength = denoiseStrength;
+        look.vstChromaDenoise = vstChromaDenoise;
+        look.vstLumaDenoise = vstLumaDenoise;
+        look.denoiseDetailRetention = denoiseDetailRetention;
+        look.aiDenoiseOn = aiDenoiseOn;
+        look.aiChromaBlend = aiChromaBlend;
+        look.aiLumaBlend = aiLumaBlend;
+        look.caRed = caRed;
+        look.caBlue = caBlue;
+        look.keystoneV = keystoneV;
+        look.keystoneH = keystoneH;
+        look.lensVignette = lensVignette;
         look.developerDepletion = developerDepletion;
         look.halationAmount = halationAmount;
         look.glareAmount = glareAmount;
@@ -19581,6 +19638,18 @@ public class MainActivity extends Activity {
         captureSharpenRadius = look.captureSharpenRadius;
         lensDistortion = look.lensDistortion;
         denoiseStrength = look.denoiseStrength;
+        vstChromaDenoise = look.vstChromaDenoise;
+        vstLumaDenoise = look.vstLumaDenoise;
+        denoiseDetailRetention = look.denoiseDetailRetention;
+        aiDenoiseOn = look.aiDenoiseOn;
+        aiChromaBlend = look.aiChromaBlend;
+        aiLumaBlend = look.aiLumaBlend;
+        caRed = look.caRed;
+        caBlue = look.caBlue;
+        keystoneV = look.keystoneV;
+        keystoneH = look.keystoneH;
+        lensVignette = look.lensVignette;
+        syncCustomRawNativeParams();
         halationAmount = look.halationAmount;
         glareAmount = look.glareAmount;
         highlightRoom = look.highlightRoom;
@@ -25924,8 +25993,18 @@ public class MainActivity extends Activity {
         // **15 dp of air under the four cards.** The first slider's title was
         // flush against the cards' bottom edge.
         final LinearLayout.LayoutParams gridLp = new LinearLayout.LayoutParams(-1, dp(46));
-        gridLp.bottomMargin = dp(15);
+        gridLp.bottomMargin = dp(8);
         page.addView(toneGrid, gridLp);
+
+        // Smart Film Assist row: 1-tap Auto-Develop, Famous Film Photographers, and Reference Look Matcher.
+        final LinearLayout smartRow = new LinearLayout(this);
+        smartRow.setOrientation(LinearLayout.HORIZONTAL);
+        choiceCell(smartRow, "自动显影", "Auto", tv -> runAutoDevelop());
+        choiceCell(smartRow, "大师风格", "12 位", tv -> showMastersPicker());
+        choiceCell(smartRow, "偷师参考", "选图", tv -> launchReferenceLookMatcher());
+        final LinearLayout.LayoutParams smartLp = new LinearLayout.LayoutParams(-1, dp(46));
+        smartLp.bottomMargin = dp(15);
+        page.addView(smartRow, smartLp);
 
         // **Lightroom's six, in Lightroom's order.** 曝光度 / 对比度 / 高光 /
         // 阴影 / 白色色阶 / 黑色色阶 is the panel a user already has in their
@@ -26060,22 +26139,62 @@ public class MainActivity extends Activity {
         lensBox.addView(lensNote, new LinearLayout.LayoutParams(-1, -2));
         viewRefreshers.add(this::refreshLensNote);
         refreshLensNote();
+        adjustRow(page, "色差 R / CA Red", -1f, 1f, () -> caRed, v -> caRed = v, false,
+                "线性 RAW 阶段红边径向色差校正（DNG 3 平面 WarpRectilinear 已自动应用，此处为手动微调）",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
+        adjustRow(page, "色差 B / CA Blue", -1f, 1f, () -> caBlue, v -> caBlue = v, false,
+                "线性 RAW 阶段蓝边径向色差校正",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
+        adjustRow(page, "镜头暗角 / Lens Vignette", -1f, 1f, () -> lensVignette, v -> lensVignette = v, false,
+                "线性光场四角补光/暗角（DNG GainMap 阴影校正已自动应用）",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
+        adjustRow(page, "垂直透视 / Keystone V", -1f, 1f, () -> keystoneV, v -> keystoneV = v, false,
+                "建筑仰拍/俯拍垂直线条校正，自动缩放不留黑边",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
+        adjustRow(page, "水平透视 / Keystone H", -1f, 1f, () -> keystoneH, v -> keystoneH = v, false,
+                "水平斜拍透视校正，自动缩放不留黑边",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
         page.addView(label("镜头去卷积 / DECONVOLUTION", 8, UI_INK, tfHan),
                 new LinearLayout.LayoutParams(-1, dp(24)));
         adjustRow(page, "强度", 0f, 1f, () -> captureSharpen, v -> captureSharpen = v, false,
                 "把镜头衍射与低通滤镜造成的模糊算回（Richardson-Lucy）。它恢复被抹掉的细节，"
-                + "不是给边缘加光晕。只对第一引擎的 RAW 生效；改一次要重新解码一次",
+                + "不是给边缘加光晕。只对 RAW 生效；改一次要重新解码一次",
                 viewRefreshers, false, 0f, () -> applyCaptureSharpen(true));
         adjustRow(page, "模糊半径", 0f, 1.5f, () -> captureSharpenRadius,
                 v -> captureSharpenRadius = v, false,
-                "镜头模糊的宽度（像素）。0 = 从这张照片本身的马赛克测出来（实测 Z50 NEF 约 0.88）",
+                "镜头模糊的宽度（像素）。0 = 从这张照片本身的马赛克测出来",
                 viewRefreshers, false, 0f, () -> applyCaptureSharpen(true));
-        page.addView(label("降噪 / DENOISE", 8, UI_INK, tfHan),
+        page.addView(label("防塑料感双层降噪 / ANTI-PLASTIC DENOISE", 8, UI_INK, tfHan),
                 new LinearLayout.LayoutParams(-1, dp(24)));
-        adjustRow(page, "强度", 0f, 2f, () -> denoiseStrength, v -> denoiseStrength = v, false,
-                "小波降噪（vkdt 的 a-trous）。1.0 是默认：噪点去掉约三分之一，干净片也会抹掉约 3 级"
-                + "（/255）—— 只在噪点明显时用；2.0 以上是糊。只对第一引擎 RAW 生效",
-                viewRefreshers, false, 0f, () -> applyDenoise(true));
+        adjustRow(page, "VST 彩噪 / Chroma", 0f, 2f, () -> vstChromaDenoise, v -> vstChromaDenoise = v, false,
+                "Tier 1：线性 VST 六尺度小波彩噪消除。明度为 0 时亮度像素 100% 不动，绝无塑料感，适合低 ISO / DCG16 / 50MP",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
+        adjustRow(page, "VST 明度 / Luma", 0f, 2f, () -> vstLumaDenoise, v -> vstLumaDenoise = v, false,
+                "Tier 1：保边小波明度降噪，配合下方质感保留避免涂抹油画感",
+                viewRefreshers, false, 0f, () -> applyCustomRawControls(true));
+        adjustRow(page, "质感保留 / Detail Keep", 0f, 1f, () -> denoiseDetailRetention, v -> denoiseDetailRetention = v, false,
+                "高频微纹理残差回混比例（默认 0.45）：保留皮肤与树叶质感，与胶片颗粒自然融合",
+                viewRefreshers, false, 0.45f, () -> applyCustomRawControls(true));
+        final TextView aiBtn = label("", 9f, UI_BLUE, tfHan);
+        aiBtn.setPadding(dp(8), dp(6), dp(8), dp(6));
+        aiBtn.setClickable(true);
+        final Runnable refreshAiLabel = () -> {
+            final boolean installed = app.spektralab.engine.AiDenoiseManager.isModelInstalled(this);
+            aiBtn.setText(aiDenoiseOn
+                    ? "● Tier 2 AI RAW 降噪 (RawNIND) · 已开启（点按关闭）"
+                    : (installed ? "○ 开启 Tier 2 AI RAW 降噪 (RawNIND · 本地已就绪)"
+                                 : "○ Tier 2 AI RAW 降噪 (RawNIND · 点按下载或导入 ONNX)"));
+        };
+        refreshAiLabel.run();
+        viewRefreshers.add(refreshAiLabel);
+        aiBtn.setOnClickListener(v -> onToggleAiDenoise(refreshAiLabel));
+        page.addView(aiBtn, new LinearLayout.LayoutParams(-1, -2));
+        adjustRow(page, "AI 彩噪混合 / AI Chroma", 0f, 1f, () -> aiChromaBlend, v -> aiChromaBlend = v, false,
+                "AI 降噪开启后实时混合，不重新跑推理（建议 0.85-1.0）",
+                viewRefreshers, false, 0.90f, () -> { if (aiDenoiseOn) applyCustomRawControls(true); });
+        adjustRow(page, "AI 明度混合 / AI Luma", 0f, 1f, () -> aiLumaBlend, v -> aiLumaBlend = v, false,
+                "AI 降噪开启后实时混合，建议 0.35-0.65 以保留真实微纹理",
+                viewRefreshers, false, 0.50f, () -> { if (aiDenoiseOn) applyCustomRawControls(true); });
         page.addView(label("锐化 / SHARPEN", 8, UI_INK, tfHan),
                 new LinearLayout.LayoutParams(-1, dp(24)));
         adjustRow(page, "数量", 0f, 150f, () -> viewSharpen, v -> viewSharpen = v, false,
@@ -26135,15 +26254,88 @@ public class MainActivity extends Activity {
         }
         if (!redevelop) return;
         schedulePersist();
-        if (isFotuStock(filmStock)) {
-            showInAppToast("fotufilm 的解码在另一条链上，没有这一步降噪");
-            return;
-        }
         if (!isRawFile || rawFilePath == null) {
-            showInAppToast("降噪在解码那一步 —— 只对第一引擎的 RAW 生效");
+            showInAppToast("降噪在解码那一步 —— 只对 RAW 生效");
             return;
         }
         redecodeWithWhiteBalance();
+    }
+
+    private void syncCustomRawNativeParams() {
+        try {
+            SpektraLabEngine.setVstDenoise(vstChromaDenoise, vstLumaDenoise, denoiseDetailRetention);
+            SpektraLabEngine.setAiDenoise(aiDenoiseOn, aiChromaBlend, aiLumaBlend, denoiseDetailRetention);
+            SpektraLabEngine.setLensCustom(caRed, caBlue, keystoneV, keystoneH, lensVignette, true);
+        } catch (Throwable t) {
+            DebugSink.text("raw-custom", "sync failed: " + t);
+        }
+    }
+
+    private void applyCustomRawControls(boolean redevelop) {
+        syncCustomRawNativeParams();
+        if (!redevelop) return;
+        schedulePersist();
+        if (!isRawFile || rawFilePath == null) {
+            showInAppToast("此项在线性 RAW 阶段运行 —— 请先打开 DNG / RAW 文件");
+            return;
+        }
+        redecodeWithWhiteBalance();
+    }
+
+    private void onToggleAiDenoise(Runnable refreshLabel) {
+        if (aiDenoiseOn) {
+            aiDenoiseOn = false;
+            refreshLabel.run();
+            applyCustomRawControls(true);
+            return;
+        }
+        final java.io.File model = app.spektralab.engine.AiDenoiseManager.modelFile(this);
+        if (!app.spektralab.engine.AiDenoiseManager.isModelInstalled(this)) {
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("AI RAW 降噪模型 (RawNIND ONNX)")
+                    .setMessage("本版本按需加载 Darktable 开源 RawNIND ONNX 模型（约 31 MB），以保持 APK 轻量。请选择下载或从本机导入 .onnx 模型文件：")
+                    .setPositiveButton("下载默认模型", (d, w) -> {
+                        showInAppToast("正在后台下载 RawNIND ONNX 模型…");
+                        app.spektralab.engine.AiDenoiseManager.downloadDefaultModel(this,
+                                new app.spektralab.engine.AiDenoiseManager.DownloadProgress() {
+                                    @Override public void onProgress(long done, long total) { }
+                                    @Override public void onComplete(java.io.File f) {
+                                        runOnUiThread(() -> {
+                                            showInAppToast("RawNIND 模型已就绪，正在启用 AI 降噪…");
+                                            activateInstalledAiModel(f, refreshLabel);
+                                        });
+                                    }
+                                    @Override public void onError(String msg) {
+                                        runOnUiThread(() -> showInAppToast("下载失败：" + msg));
+                                    }
+                                });
+                    })
+                    .setNeutralButton("导入本地 .onnx", (d, w) -> {
+                        final android.content.Intent pick = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+                        pick.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+                        pick.setType("*/*");
+                        try {
+                            startActivityForResult(pick, REQ_IMPORT_AI_MODEL);
+                        } catch (Throwable t) {
+                            showInAppToast("无法打开文件选择器：" + t.getMessage());
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        activateInstalledAiModel(model, refreshLabel);
+    }
+
+    private void activateInstalledAiModel(java.io.File model, Runnable refreshLabel) {
+        final String err = SpektraLabEngine.loadAiDenoiseModel(model.getAbsolutePath());
+        if (err != null && !err.isEmpty()) {
+            showInAppToast("AI 降噪模型加载失败：" + err);
+            return;
+        }
+        aiDenoiseOn = true;
+        if (refreshLabel != null) refreshLabel.run();
+        applyCustomRawControls(true);
     }
 
     private void buildGradingPage(LinearLayout page) {
@@ -26671,8 +26863,18 @@ public class MainActivity extends Activity {
                 // 解码期的两项（去卷积 / 降噪）也在这张页上。只清字段是不够的：
                 // 像素还停在旧设置上，和颜色页的白平衡同一条规矩。
                 lensDistortion = 0f;
-                decodeReset = captureSharpen != 0f || denoiseStrength != 0f;
+                decodeReset = captureSharpen != 0f || denoiseStrength != 0f
+                        || vstChromaDenoise != 0f || vstLumaDenoise != 0f
+                        || aiDenoiseOn || caRed != 0f || caBlue != 0f
+                        || keystoneV != 0f || keystoneH != 0f || lensVignette != 0f;
                 captureSharpen = captureSharpenRadius = denoiseStrength = 0f;
+                vstChromaDenoise = vstLumaDenoise = 0f;
+                denoiseDetailRetention = 0.45f;
+                aiDenoiseOn = false;
+                aiChromaBlend = 0.90f;
+                aiLumaBlend = 0.50f;
+                caRed = caBlue = keystoneV = keystoneH = lensVignette = 0f;
+                syncCustomRawNativeParams();
                 break;
             case 4:   // 曲线
                 for (int i = 0; i < curvePoints.length; ++i) {
@@ -41106,9 +41308,143 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void runAutoDevelop() {
+        if (sourceUri == null || session == null) {
+            showInAppToast("先导入一张照片，再执行自动显影");
+            return;
+        }
+        final float[] stats = SpektraLabEngine.rawSceneStats(session);
+        if (stats == null || stats.length < 10) {
+            showInAppToast("当前画面不是线性 RAW，仅支持 DNG / RAW 自动显影");
+            return;
+        }
+        final AutoDevelop.Result res = AutoDevelop.solve(stats, filmStock);
+        cameraEv = res.cameraEv;
+        printExposure = res.printExposure;
+        printLatitude = Math.max(0, Math.min(4, res.printLatitude));
+        highlightRoom = res.highlightRoom;
+        shadowRoom = res.shadowRoom;
+        viewTemperature = res.viewTemperature;
+        viewTint = res.viewTint;
+        refreshLatitude();
+        refreshViewPanel();
+        saveLookIntoFrames();
+        renderImage();
+        showInAppToast("自动显影 · " + res.summary);
+    }
+
+    private void showMastersPicker() {
+        final java.util.List<Recipe> masters = Recipe.photographers(this);
+        if (masters.isEmpty()) {
+            showInAppToast("大师胶片配方库未加载");
+            return;
+        }
+        final String[] labels = new String[masters.size()];
+        for (int i = 0; i < masters.size(); ++i) {
+            final Recipe r = masters.get(i);
+            labels[i] = r.code + "  " + r.title + "\n" + r.base + " — " + r.descr;
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("胶片大师风格 / Famous Film Photographers")
+                .setItems(labels, (d, idx) -> {
+                    final Recipe chosen = masters.get(idx);
+                    applyRecipeFromShelf(chosen);
+                })
+                .setNeutralButton("套用后自动显影", (d, w) -> {
+                    if (sourceUri != null && session != null) runAutoDevelop();
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void launchReferenceLookMatcher() {
+        if (sourceUri == null || session == null) {
+            showInAppToast("请先打开你要修的 RAW 照片，再选择参考图");
+            return;
+        }
+        final android.content.Intent pick = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        pick.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        pick.setType("image/*");
+        try {
+            startActivityForResult(pick, REQ_MATCH_LOOK_REF);
+        } catch (Throwable t) {
+            showInAppToast("无法打开参考图选择器：" + t.getMessage());
+        }
+    }
+
+    private void applyReferenceLookUri(Uri refUri) {
+        if (refUri == null) return;
+        showInAppToast("正在分析参考图影调与色彩…");
+        new Thread(() -> {
+            try {
+                final android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (java.io.InputStream in = getContentResolver().openInputStream(refUri)) {
+                    android.graphics.BitmapFactory.decodeStream(in, null, bounds);
+                }
+                int sample = 1;
+                final int maxDim = Math.max(bounds.outWidth, bounds.outHeight);
+                while (maxDim / sample > 512) sample <<= 1;
+                final android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                opts.inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888;
+                final android.graphics.Bitmap bmp;
+                try (java.io.InputStream in = getContentResolver().openInputStream(refUri)) {
+                    bmp = android.graphics.BitmapFactory.decodeStream(in, null, opts);
+                }
+                if (bmp == null) throw new java.io.IOException("无法解码参考图");
+                final int w = bmp.getWidth(), h = bmp.getHeight();
+                final int[] argb = new int[w * h];
+                bmp.getPixels(argb, 0, w, 0, 0, w, h);
+                bmp.recycle();
+
+                final LookMatcher.MatchedLook matched = LookMatcher.analyze(argb, w, h);
+                final Recipe recipe = Recipe.fromMatchedLook(matched, "偷师 · " + matched.filmDisplay);
+                runOnUiThread(() -> {
+                    applyRecipeFromShelf(recipe);
+                    new android.app.AlertDialog.Builder(this)
+                            .setTitle("已匹配参考图风格")
+                            .setMessage(matched.summary + "\n\n是否将这套可编辑配方保存到「我的配方」？")
+                            .setPositiveButton("保存配方", (d, w1) -> {
+                                Recipe.file(this, recipe);
+                                showInAppToast("已保存到我的配方 · " + recipe.title);
+                            })
+                            .setNeutralButton("再执行自动显影", (d, w1) -> runAutoDevelop())
+                            .setNegativeButton("仅应用", null)
+                            .show();
+                });
+            } catch (Throwable t) {
+                runOnUiThread(() -> showInAppToast("参考图分析失败：" + t.getMessage()));
+            }
+        }, "look-matcher").start();
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT_AI_MODEL) {
+            if (resultCode != RESULT_OK || data == null || data.getData() == null) return;
+            final Uri modelUri = data.getData();
+            showInAppToast("正在导入 ONNX 降噪模型…");
+            new Thread(() -> {
+                try {
+                    final java.io.File f = app.spektralab.engine.AiDenoiseManager.importLocalModel(this, modelUri);
+                    runOnUiThread(() -> {
+                        showInAppToast("ONNX 模型导入完成，正在启用 AI 降噪…");
+                        activateInstalledAiModel(f, null);
+                    });
+                } catch (Throwable t) {
+                    runOnUiThread(() -> showInAppToast("模型导入失败：" + t.getMessage()));
+                }
+            }, "ai-model-import").start();
+            return;
+        }
+        if (requestCode == REQ_MATCH_LOOK_REF) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                applyReferenceLookUri(data.getData());
+            }
+            return;
+        }
         if (requestCode != 1) return;
         if (resultCode != RESULT_OK) return;          // the user cancelled
         // RESULT_OK with no URI happens on ROMs whose picker cannot hand back a
@@ -46065,19 +46401,9 @@ public class MainActivity extends Activity {
     private void warmStart() {
         if (warmStarted) return;
         warmStarted = true;
-        if (fotuAssetsReady) return;                  // already unpacked for this version
-        new Thread(() -> {
-            final long t0 = nowMs();
-            try {
-                ensureFotuRoot();
-                CrashTrail.mark(this, "warm: fotu assets " + (nowMs() - t0) + " ms");
-            } catch (Throwable t) {
-                // A failure here is not the user's problem: the first tap on a
-                // fotufilm stock retries the same call and reports it there.
-                try { DebugSink.text("warm", "assets " + t); }
-                catch (Throwable log) { CrashTrail.mark(this, "warm: assets failed"); }
-            }
-        }, "warm-start").start();
+        // Vulkan-only custom fork: Engine 2 (fotufilm) has been stripped; no
+        // 48 MB background fotufilm unpack is needed.
+        fotuAssetsReady = true;
     }
 
     /** A quiet unpack for the first tap on a fotufilm stock. */

@@ -58,6 +58,9 @@ public final class LensProfile {
     public static final class Warp {
         public double k1, k2, k3, t0, t1;
         public double cx = 0.5, cy = 0.5;
+        /** Relative lateral chromatic aberration vs Green plane (from 3-plane WarpRectilinear). */
+        public double caRed, caBlue;
+        public boolean hasChromaticAberration;
         /** `OpcodeList3` / `OpcodeList2`, for the log line. */
         public String source = "";
 
@@ -149,12 +152,15 @@ public final class LensProfile {
         final View t = new View(b, le);
         if (t.u16(2) != 42) return null;
         final int ifd0 = (int) t.u32(4);
+        final int[] ifds = t.collectIfds(ifd0);
         for (int i = 0; i < 2; ++i) {
             final int tag = i == 0 ? TAG_LIST3 : TAG_LIST2;
-            final byte[] list = t.opcodeList(ifd0, tag);
-            if (list == null) continue;
-            final Warp w = parse(list, tag == TAG_LIST3 ? "OpcodeList3" : "OpcodeList2");
-            if (w != null) return w;
+            for (int ifd : ifds) {
+                final byte[] list = t.opcodeList(ifd, tag);
+                if (list == null) continue;
+                final Warp w = parse(list, tag == TAG_LIST3 ? "OpcodeList3" : "OpcodeList2");
+                if (w != null) return w;
+            }
         }
         return null;
     }
@@ -209,11 +215,23 @@ public final class LensProfile {
         final int planes = (int) be32(b, at);
         if (planes < 1 || size < 4 + 48 * planes + 16) return null;
         final Warp w = new Warp();
-        w.k1 = be64(b, at + 4 + 8);
-        w.k2 = be64(b, at + 4 + 16);
-        w.k3 = be64(b, at + 4 + 24);
-        w.t0 = be64(b, at + 4 + 32);
-        w.t1 = be64(b, at + 4 + 40);
+        final int basePlane = planes >= 3 ? 1 : 0;
+        final int baseOff = at + 4 + 48 * basePlane;
+        w.k1 = be64(b, baseOff + 8);
+        w.k2 = be64(b, baseOff + 16);
+        w.k3 = be64(b, baseOff + 24);
+        w.t0 = be64(b, baseOff + 32);
+        w.t1 = be64(b, baseOff + 40);
+        if (planes >= 3) {
+            final double g0 = be64(b, at + 4 + 48);
+            final double r0 = be64(b, at + 4);
+            final double b0 = be64(b, at + 4 + 96);
+            final double r1 = be64(b, at + 4 + 8);
+            final double b1 = be64(b, at + 4 + 96 + 8);
+            w.caRed = (r0 - g0) + (r1 - w.k1);
+            w.caBlue = (b0 - g0) + (b1 - w.k1);
+            w.hasChromaticAberration = Math.abs(w.caRed) > 1e-6 || Math.abs(w.caBlue) > 1e-6;
+        }
         w.cx = be64(b, at + 4 + 48 * planes);
         w.cy = be64(b, at + 4 + 48 * planes + 8);
         if (!finite(w.k1) || !finite(w.k2) || !finite(w.k3)
@@ -261,6 +279,31 @@ public final class LensProfile {
             final long d = b[off + 2] & 0xFF, e = b[off + 3] & 0xFF;
             return le ? (a | (c << 8) | (d << 16) | (e << 24))
                       : ((a << 24) | (c << 16) | (d << 8) | e);
+        }
+
+        /** IFD0 followed by any SubIFDs (tag 330), where Android/Rawr DNGs store opcodes. */
+        int[] collectIfds(int ifd0) {
+            final java.util.ArrayList<Integer> out = new java.util.ArrayList<>();
+            out.add(ifd0);
+            if (!has(ifd0, 2)) return new int[]{ ifd0 };
+            final int n = u16(ifd0);
+            for (int i = 0; i < n; ++i) {
+                final int e = ifd0 + 2 + i * 12;
+                if (!has(e, 12)) break;
+                if (u16(e) != 330) continue;
+                final int cnt = (int) Math.min(8L, u32(e + 4));
+                if (cnt == 1) {
+                    out.add((int) u32(e + 8));
+                } else if (cnt > 1) {
+                    final int base = (int) u32(e + 8);
+                    for (int k = 0; k < cnt; ++k) {
+                        if (has(base + k * 4, 4)) out.add((int) u32(base + k * 4));
+                    }
+                }
+            }
+            final int[] arr = new int[out.size()];
+            for (int i = 0; i < arr.length; ++i) arr[i] = out.get(i);
+            return arr;
         }
 
         /** The value bytes of `tag` in the IFD at `ifd`, or null. */

@@ -27,6 +27,9 @@ CORE="$CORE $ROOT/app/src/main/java/app/spektralab/engine/LensfunCoverage.java"
 CORE="$CORE $ROOT/app/src/main/java/app/spektralab/PhotoWork.java"
 CORE="$CORE $ROOT/app/src/main/java/app/spektralab/SourceFiles.java"
 CORE="$CORE $ROOT/app/src/main/java/app/spektralab/NeutralPatch.java"
+CORE="$CORE $ROOT/app/src/main/java/app/spektralab/AutoDevelop.java"
+CORE="$CORE $ROOT/app/src/main/java/app/spektralab/LookMatcher.java"
+CORE="$CORE $ROOT/app/src/main/java/app/spektralab/engine/LensProfile.java"
 TESTS=$(find "$HERE/tests" -name '*.java' | sort)
 
 javac -source 17 -target 17 -encoding UTF-8 -Xlint:-options -nowarn \
@@ -54,7 +57,8 @@ for c in app.spektralab.compat.LegacyAlbumFileTest \
          app.spektralab.NeutralPatchTest \
          app.spektralab.engine.CaptureExifTest \
          app.spektralab.TiffMasterCheckTest \
-         app.spektralab.engine.LensfunCoverageTest; do
+         app.spektralab.engine.LensfunCoverageTest \
+         app.spektralab.CustomPipelineContractTest; do
   if java -cp "$OUT/classes" "$c"; then
     pass=$((pass + 1))
   else

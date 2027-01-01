@@ -227,7 +227,58 @@ public class SpektraLabEngine implements AutoCloseable {
         nativeSetDenoise(strength, luma);
     }
 
+    /** Tier 1 Anti-Plastic VST wavelet denoise (0 = bypass; luma untouched when lumaStrength == 0). */
+    public static void setVstDenoise(float chromaStrength, float lumaStrength, float detailRetention) {
+        ensureLoaded();
+        nativeSetVstDenoise(chromaStrength, lumaStrength, detailRetention);
+    }
+
+    /** Load an on-demand RawNIND / NIND ONNX model into native ORT runtime. Returns "" on success. */
+    public static String loadAiDenoiseModel(String onnxPath) {
+        ensureLoaded();
+        return nativeLoadAiDenoiseModel(onnxPath);
+    }
+
+    public static void unloadAiDenoiseModel() {
+        ensureLoaded();
+        nativeUnloadAiDenoiseModel();
+    }
+
+    public static String aiDenoiseStatus() {
+        ensureLoaded();
+        return nativeAiDenoiseStatus();
+    }
+
+    /** Tier 2 AI RAW Denoise blend controls (instant on cached AI frame). */
+    public static void setAiDenoise(boolean enabled, float chromaBlend,
+                                    float lumaBlend, float detailRetention) {
+        ensureLoaded();
+        nativeSetAiDenoise(enabled, chromaBlend, lumaBlend, detailRetention);
+    }
+
+    /** Linear-stage lateral CA (R/B fringe), Keystone (V/H), optical Lens Vignette, and DNG opcode toggle. */
+    public static void setLensCustom(float caRed, float caBlue,
+                                     float keystoneV, float keystoneH,
+                                     float lensVignette, boolean autoOpcodes) {
+        ensureLoaded();
+        nativeSetLensCustom(caRed, caBlue, keystoneV, keystoneH, lensVignette, autoOpcodes);
+    }
+
+    /** Linear RAW scene stats [p01,p05,p50,p95,p99,p999,drStops,rMean,gMean,bMean,baselineEv,isLinearDng]. */
+    public static float[] rawSceneStats(long sessionHandle) {
+        if (sessionHandle == 0) return null;
+        ensureLoaded();
+        return nativeRawSceneStats(sessionHandle);
+    }
+
     private static native void nativeSetDenoise(float strength, float luma);
+    private static native void nativeSetVstDenoise(float chromaStrength, float lumaStrength, float detailRetention);
+    private static native String nativeLoadAiDenoiseModel(String onnxPath);
+    private static native void nativeUnloadAiDenoiseModel();
+    private static native String nativeAiDenoiseStatus();
+    private static native void nativeSetAiDenoise(boolean enabled, float chromaBlend, float lumaBlend, float detailRetention);
+    private static native void nativeSetLensCustom(float caRed, float caBlue, float keystoneV, float keystoneH, float lensVignette, boolean autoOpcodes);
+    private static native float[] nativeRawSceneStats(long sessionHandle);
 
     private static native void nativeClearRawCache();
     /**
@@ -566,6 +617,8 @@ public class SpektraLabEngine implements AutoCloseable {
         }
 
         public String sourceExifJson() { return nativeRawExifJson(handle); }
+
+        public float[] sceneStats() { return nativeRawSceneStats(handle); }
 
         /**
          * Writes this session's persistent planes -- its source and every tier
@@ -970,6 +1023,11 @@ public class SpektraLabEngine implements AutoCloseable {
     /** Read this session's source capture fields, if it came from a RAW. */
     public static String rawExifJson(Session session) {
         return session == null ? "{}" : session.sourceExifJson();
+    }
+
+    /** Linear RAW scene stats [p01..p999, drStops, rgbMeans, baselineEv, isLinearDng]. */
+    public static float[] rawSceneStats(Session session) {
+        return session == null ? null : session.sceneStats();
     }
 
     /** The RAW decoder's own frame size, before the device cap shrank it. */

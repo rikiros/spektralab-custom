@@ -1,10 +1,13 @@
-#!/data/data/com.termux/files/usr/bin/bash
+#!/usr/bin/env bash
 set -euo pipefail
-ROOT="$HOME/SpektraLab-apk"
-SDK="$HOME/Android/Sdk"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${SPK_ROOT:-$SCRIPT_DIR}"
+SDK="${ANDROID_SDK:-$HOME/Android/Sdk}"
+APP_ID="${SPK_APP_ID:-app.spektralab.custom}"
 STAGE="$ROOT/app/build/apk"
 OUT="${SPK_AAPT_APK:-$ROOT/app/build/SpektraLab-debug.apk}"
-TMP="${SPK_APK_OUTPUT:-$ROOT/app/build/SpektraLab-complete.apk}"
+TMP="${SPK_APK_OUTPUT:-$ROOT/app/build/SpektraLab-custom.apk}"
+mkdir -p "$STAGE/res" "$STAGE/assets" "$STAGE/lib/arm64-v8a"
 cp "$ROOT/app/src/main/AndroidManifest.xml" "$STAGE/AndroidManifest.xml"
 
 # The staging tree keeps its own copies of res/ and assets/, and that has now
@@ -15,9 +18,12 @@ cp "$ROOT/app/src/main/AndroidManifest.xml" "$STAGE/AndroidManifest.xml"
 # Retire a stale module before hashing/copying so the manifest and APK agree.
 rm -f "$ROOT/app/src/main/assets/resources/vulkan/spv_hue.spv" \
       "$STAGE/assets/resources/vulkan/spv_hue.spv"
-mkdir -p "$ROOT/app/src/main/assets/i18n"
+mkdir -p "$ROOT/app/src/main/assets/i18n" "$ROOT/app/src/main/assets/recipes"
 if [ -f "$ROOT/tools/i18n/en.tsv" ]; then
     cp "$ROOT/tools/i18n/en.tsv" "$ROOT/tools/i18n/phrases.tsv" "$ROOT/app/src/main/assets/i18n/"
+fi
+if [ -f "$ROOT/tools/recipes/photographers.json" ]; then
+    cp "$ROOT/tools/recipes/photographers.json" "$ROOT/app/src/main/assets/recipes/"
 fi
 cp -a "$ROOT/app/src/main/res/." "$STAGE/res/"
 # **The asset trees carry their own identity.** Both of them used to be keyed
@@ -26,37 +32,29 @@ cp -a "$ROOT/app/src/main/res/." "$STAGE/res/"
 # into `filesDir` on the next launch. Hashing the tree here means an upgrade
 # that did not change a single asset does not copy a single byte, and one that
 # did (a shader, a paper bin) still refreshes exactly what moved.
-for T in resources fotufilm; do
+for T in resources; do
     D="$ROOT/app/src/main/assets/$T"
     [ -d "$D" ] || continue
     ( cd "$D" && find . -type f ! -name assets.id -print0 | sort -z \
         | xargs -0 sha256sum | sha256sum | cut -c1-16 > assets.id )
     echo "assets.id $T = $(cat "$D/assets.id")"
 done
-# The two packed trees: one LZMA stream each, 12.3 MiB where 9,000 zip
-# entries paid 22.2 MiB.  Built before the copy so the pack files are part of
-# the tree that gets staged.
-python3 "$ROOT/app/build/make-pack.py"
+# Packed core tree (Vulkan-only: fotufilm stripped).
+SPK_ROOT="$ROOT" python3 "$ROOT/app/build/make-pack.py"
 cp -a "$ROOT/app/src/main/assets/." "$STAGE/assets/"
-# Move the packed trees out of the zip.  What stays ordinary: fonts and i18n
-# (the launch plate reads them before the unpacker can finish), the SPIR-V
-# registry (check-apk-assets.py proves it against the packaged set), the two
-# catalogues (buildUi reads them before the unpacker runs), the licence bundle
-# (a plain file is worth 0.35 MiB), and the pack files themselves.
-rm -rf "$STAGE/assets/frames" "$STAGE/assets/lensfun"
-find "$STAGE/assets/fotufilm" -mindepth 1 -maxdepth 1 \
-     ! -name catalog.txt ! -name assets.id -exec rm -rf {} +
+rm -rf "$STAGE/assets/frames" "$STAGE/assets/lensfun" "$STAGE/assets/fotufilm"
 find "$STAGE/assets/resources" -mindepth 1 -maxdepth 1 \
      ! -name vulkan ! -name stock_catalog.json ! -name assets.id -exec rm -rf {} +
 cd "$STAGE"
-aapt package -f -m -M AndroidManifest.xml -S res -A assets -I "$SDK/platforms/android-36/android.jar" \
+aapt package -f -m --rename-manifest-package "$APP_ID" \
+  -M AndroidManifest.xml -S res -A assets -I "$SDK/platforms/android-36/android.jar" \
   -0 lz -F "$OUT" >/dev/null
-python3 - "$OUT" "$TMP" <<'PY'
+SPK_ROOT="$ROOT" python3 - "$OUT" "$TMP" <<'PY'
 from pathlib import Path
 import os, zipfile, sys
 src=Path(sys.argv[1])
 out=Path(sys.argv[2])
-root=Path.home()/'SpektraLab-apk'
+root=Path(os.environ.get('SPK_ROOT', str(Path.home()/'SpektraLab-custom')))
 store_so = os.environ.get('SPK_STORE_SO', '0') != '0'
 
 lib=root/'app/build/apk/lib/arm64-v8a'
@@ -108,13 +106,16 @@ zipalign -f -P 16 4 "$TMP" "$TMP.aligned"
 mv "$TMP.aligned" "$TMP"
 # v1 as well as v2/v3: apksigner skips JAR signing at minSdk 24 by default,
 # and a few OEM installers still refuse a v2-only package.
-apksigner sign --ks "$ROOT/debug.keystore" --ks-pass pass:android --key-pass pass:android \
-  --ks-key-alias androiddebugkey --v1-signing-enabled true "$TMP"
-# A library that cannot load is E-9000 on every device, and it is invisible in
-# the build log: the .so is present, its DT_NEEDED just names a file the APK
-# does not carry. Check the closure before the file is allowed to leave.
+KS="${SPK_KEYSTORE:-$ROOT/debug.keystore}"
+KS_PASS="${SPK_KS_PASS:-android}"
+KEY_PASS="${SPK_KEY_PASS:-android}"
+KEY_ALIAS="${SPK_KEY_ALIAS:-androiddebugkey}"
+apksigner sign --ks "$KS" --ks-pass "pass:$KS_PASS" --key-pass "pass:$KEY_PASS" \
+  --ks-key-alias "$KEY_ALIAS" --v1-signing-enabled true "$TMP"
 python3 "$ROOT/app/build/check-libs.py" "$TMP"
-python3 "$ROOT/app/build/check-apk-assets.py" "$TMP"
+if [ -d "${SPK_ENGINE:-$HOME/SpektraLab-android-adreno/engine}" ]; then
+  python3 "$ROOT/app/build/check-apk-assets.py" "$TMP" "${SPK_ENGINE:-$HOME/SpektraLab-android-adreno/engine}"
+fi
 apksigner verify --verbose --min-sdk-version 24 "$TMP" > /dev/null
 zipalign -c -P 16 4 "$TMP"
 # **Every signed build is a potential delta base.** The app's updater needs

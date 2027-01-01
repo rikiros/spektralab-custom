@@ -325,29 +325,69 @@ final class Recipe {
 
     private static List<Recipe> bundled;
     private static boolean bundledTried;
+    private static List<Recipe> mastersCache;
+    private static boolean mastersTried;
+
+    private static List<Recipe> loadAssetRecipes(Context c, String assetPath) {
+        final List<Recipe> out = new ArrayList<>();
+        try (InputStream in = c.getAssets().open(assetPath)) {
+            final java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
+            final byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) baos.write(buf, 0, n);
+            final JSONObject root = new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
+            final JSONArray list = root.optJSONArray("recipes");
+            if (list != null) {
+                for (int i = 0; i < list.length(); ++i) out.add(fromJson(list.getJSONObject(i)));
+            }
+        } catch (Throwable t) {
+            DebugSink.text("recipe", assetPath + ": " + t);
+        }
+        return out;
+    }
+
+    /** Curated Famous Film Photographers library (`assets/recipes/photographers.json`). */
+    static List<Recipe> photographers(Context c) {
+        if (mastersTried) return mastersCache;
+        mastersTried = true;
+        mastersCache = loadAssetRecipes(c, "recipes/photographers.json");
+        for (Recipe r : mastersCache) r.src = SRC_BUNDLED;
+        return mastersCache;
+    }
+
+    /** Construct an editable Recipe from a Reference-Photo Look Matcher result. */
+    static Recipe fromMatchedLook(LookMatcher.MatchedLook m, String title) {
+        final Recipe r = new Recipe();
+        final long now = System.currentTimeMillis();
+        r.id = "match-" + now;
+        r.code = "REF";
+        r.title = (title != null && !title.trim().isEmpty()) ? title.trim() : ("MATCH · " + m.filmDisplay);
+        r.base = m.filmDisplay;
+        r.filmId = m.filmId;
+        r.printId = m.printId;
+        r.author = "@MATCH";
+        r.descr = m.summary;
+        r.lookJson = m.toLookJsonString();
+        r.ev = m.cameraEv;
+        r.grain = m.grainAmount;
+        r.halation = m.halationAmount;
+        r.tempK = m.viewTemperature / 100f;
+        r.contrast = m.viewContrast;
+        r.sat = m.viewSaturation;
+        r.latitude = m.printLatitude;
+        r.swatches = m.swatches.clone();
+        r.ts = now;
+        r.mine = true;
+        r.src = SRC_LOCAL;
+        return r;
+    }
 
     static List<Recipe> bundled(Context c) {
         if (bundledTried) return bundled;
         bundledTried = true;
         bundled = new ArrayList<>();
-        try {
-            final InputStream in = c.getAssets().open("recipes/index.json");
-            final byte[] buf = new byte[(int) in.available()];
-            int off = 0;
-            while (off < buf.length) {
-                final int n = in.read(buf, off, buf.length - off);
-                if (n <= 0) break;
-                off += n;
-            }
-            in.close();
-            final JSONObject root = new JSONObject(new String(buf, 0, off, StandardCharsets.UTF_8));
-            final JSONArray list = root.optJSONArray("recipes");
-            if (list != null) {
-                for (int i = 0; i < list.length(); ++i) bundled.add(fromJson(list.getJSONObject(i)));
-            }
-        } catch (Throwable t) {
-            DebugSink.text("recipe", "bundled: " + t);
-        }
+        bundled.addAll(loadAssetRecipes(c, "recipes/index.json"));
+        bundled.addAll(photographers(c));
         return bundled;
     }
 

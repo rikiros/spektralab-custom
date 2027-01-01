@@ -122,7 +122,17 @@ set(SPEKTRALAB_IO_SOURCES
     ${ENGINE_ROOT}/src/io/image_writer.cpp
 )
 
-set(JNI_SOURCES spektralab_jni.cpp)
+set(JNI_SOURCES
+    spektralab_jni.cpp
+    spektralab_raw_jni.cpp
+    dng_opcodes.cpp
+    vst_denoise.cpp
+    ai_denoise.cpp
+    lrglow.cpp
+    ultrahdr.cpp
+    print_frame/print_frame.cpp
+    print_frame/imprint_raster.cpp
+)
 
 # Build shared library
 add_library(spektrafilm_engine SHARED

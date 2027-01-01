@@ -173,10 +173,7 @@ public final class AssetPack {
             if (!new File(root, "frames").isDirectory()) return false;
             if (!present(new File(root, "lensfun/lenses.txt"))) return false;
         } else {
-            if (!present(new File(root, "fotufilm/stocks.bin"))) return false;
-            if (!present(new File(root, "fotufilm/catalog.txt"))) return false;
-            if (!present(new File(root, "fotufilm/rec2020-reflectance-prior.coeff"))) return false;
-            if (!new File(root, "fotufilm/cfg").isDirectory()) return false;
+            return false;
         }
         return true;
     }

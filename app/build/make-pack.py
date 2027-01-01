@@ -37,7 +37,7 @@ import subprocess
 import sys
 import zlib
 
-ROOT = os.path.expanduser("~/SpektraLab-apk")
+ROOT = os.environ.get("SPK_ROOT", os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 ASSETS = os.path.join(ROOT, "app/src/main/assets")
 TMP = os.path.join(ROOT, "app/build/pack.payload")
 
@@ -47,11 +47,6 @@ PACKS = {
         # and keeping it a plain file is worth 0.35 MiB.
         "trees": ["resources", "frames", "lensfun"],
         "skip_prefix": ("resources/vulkan/", "resources/DI/"),
-        "skip_name": ("assets.id",),
-    },
-    "fotu": {
-        "trees": ["fotufilm"],
-        "skip_prefix": (),
         "skip_name": ("assets.id",),
     },
 }
@@ -115,7 +110,7 @@ def build(name, spec):
 
 
 def main():
-    for name in ("core", "fotu"):
+    for name in ("core",):
         build(name, PACKS[name])
     return 0
 

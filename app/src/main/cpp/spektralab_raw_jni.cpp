@@ -27,6 +27,9 @@
 
 #include "io/raw_decoder.hpp"
 #include "export_metadata.hpp"
+#include "dng_opcodes.hpp"
+#include "vst_denoise.hpp"
+#include "ai_denoise.hpp"
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL \
     Java_app_spektralab_engine_SpektraLabEngine_##name
@@ -80,6 +83,10 @@ struct RawSessionInfo {
     // per-channel gains for *this* sensor.
     bool has_matrix = false;
     float camera_from_xyz[9] = {0};
+    // Linear RAW scene statistics for 1-tap Auto-Develop:
+    // [p01, p05, p50, p95, p99, p999, drStops, rMean, gMean, bMean, baselineEv, isLinearDng]
+    bool has_scene_stats = false;
+    float scene_stats[12] = {0};
 };
 static std::mutex g_raw_info_mutex;
 static std::unordered_map<jlong, RawSessionInfo> g_raw_info;
@@ -118,6 +125,160 @@ static std::mutex g_raw_cache_mutex;
 static std::mutex g_pre_mutex;
 static spk::io::CaptureSharpenParams g_capture_sharpen;   // strength 0 = bypass
 static spk::io::DenoiseParams g_denoise;                  // strength 0 = bypass
+static spk_denoise::VstDenoiseParams g_vst_denoise;       // chroma/luma 0 = bypass
+static spk_ai_denoise::AiBlendParams g_ai_blend;          // enabled false = bypass
+
+struct CustomLensParams {
+    float ca_red = 0.0f;         // -1..+1 manual R fringe
+    float ca_blue = 0.0f;        // -1..+1 manual B fringe
+    float keystone_v = 0.0f;     // -1..+1 vertical perspective
+    float keystone_h = 0.0f;     // -1..+1 horizontal perspective
+    float lens_vignette = 0.0f;  // -1..+1 optical corner lift/falloff
+    bool auto_dng_opcodes = true;
+};
+static CustomLensParams g_lens_custom;
+
+// Cached AI-denoised linear frame so scrubbing Chroma/Luma/Detail-Retention
+// blend sliders does not re-run neural inference on the same RAW photo.
+struct AiFrameCache {
+    std::string path;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<float> ai_rgb;
+};
+static std::mutex g_ai_cache_mutex;
+static AiFrameCache g_ai_cache;
+
+static void compute_linear_scene_stats(const float* rgb, uint32_t w, uint32_t h,
+                                       const spk_dng::DngMetadata& meta,
+                                       float out[12]) {
+    std::memset(out, 0, sizeof(float) * 12);
+    if (!rgb || w < 2 || h < 2) return;
+    const uint32_t step = std::max(1u, std::min(w, h) / 160u);
+    std::vector<float> lumas;
+    lumas.reserve(30000);
+    double r_sum = 0.0, g_sum = 0.0, b_sum = 0.0;
+    size_t n_mid = 0;
+    for (uint32_t y = 0; y < h; y += step) {
+        for (uint32_t x = 0; x < w; x += step) {
+            const float* p = rgb + (size_t(y) * w + x) * 3;
+            const float r = std::max(0.0f, p[0]);
+            const float g = std::max(0.0f, p[1]);
+            const float b = std::max(0.0f, p[2]);
+            const float l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+            lumas.push_back(l);
+            if (l > 0.01f && l < 0.85f) {
+                r_sum += r; g_sum += g; b_sum += b; ++n_mid;
+            }
+        }
+    }
+    if (lumas.empty()) return;
+    std::sort(lumas.begin(), lumas.end());
+    auto pct = [&](double q) -> float {
+        const size_t idx = std::min(lumas.size() - 1, size_t(q * double(lumas.size() - 1)));
+        return lumas[idx];
+    };
+    const float p01 = pct(0.01), p05 = pct(0.05), p50 = pct(0.50);
+    const float p95 = pct(0.95), p99 = pct(0.99), p999 = pct(0.999);
+    const float shadow_floor = std::max(1e-4f, p01);
+    const float hi_peak = std::max(shadow_floor * 1.1f, p999);
+    const float dr_stops = std::clamp(float(std::log2(double(hi_peak) / double(shadow_floor))), 1.0f, 16.0f);
+    out[0] = p01;
+    out[1] = p05;
+    out[2] = p50;
+    out[3] = p95;
+    out[4] = p99;
+    out[5] = p999;
+    out[6] = dr_stops;
+    out[7] = n_mid > 0 ? float(r_sum / n_mid) : 0.18f;
+    out[8] = n_mid > 0 ? float(g_sum / n_mid) : 0.18f;
+    out[9] = n_mid > 0 ? float(b_sum / n_mid) : 0.18f;
+    out[10] = meta.has_baseline_exposure ? float(meta.baseline_exposure) : 0.0f;
+    out[11] = meta.is_linear_dng ? 1.0f : 0.0f;
+}
+
+static void apply_custom_raw_stages(const std::string& path_str,
+                                    std::vector<float>& rgb,
+                                    uint32_t width, uint32_t height,
+                                    int raw_flip,
+                                    float scene_stats_out[12],
+                                    bool& has_stats_out) {
+    spk_denoise::VstDenoiseParams vst{};
+    spk_ai_denoise::AiBlendParams ai{};
+    CustomLensParams lens{};
+    {
+        std::lock_guard<std::mutex> lock(g_pre_mutex);
+        vst = g_vst_denoise;
+        ai = g_ai_blend;
+        lens = g_lens_custom;
+    }
+
+    spk_dng::DngMetadata dng_meta;
+    const bool parsed_dng = spk_dng::parse_dng_file(path_str.c_str(), dng_meta);
+
+    // 1. Sanitize NaN/Inf/negatives while keeping >1.0 DCG16/HDR highlight headroom.
+    spk_dng::sanitize_linear_headroom(rgb.data(), size_t(width) * height);
+
+    // 2. Auto-apply DNG OpcodeList2/3: FixBadPixels + GainMap lens shading.
+    if (parsed_dng && lens.auto_dng_opcodes) {
+        spk_dng::apply_bad_pixel_fix(rgb.data(), width, height, raw_flip, dng_meta);
+        spk_dng::apply_gain_maps(rgb.data(), width, height, raw_flip, dng_meta);
+    }
+
+    // 3. Record linear RAW scene statistics (before denoise/vignette) for 1-tap Auto-Develop.
+    compute_linear_scene_stats(rgb.data(), width, height, dng_meta, scene_stats_out);
+    has_stats_out = true;
+
+    // 4. Tier 1: Anti-plastic VST wavelet chroma/luma denoise (only when user moves sliders > 0).
+    if (vst.chroma_strength > 1e-4f || vst.luma_strength > 1e-4f) {
+        if (parsed_dng && dng_meta.noise_profile.present) {
+            vst.noise_shot = dng_meta.noise_profile.shot;
+            vst.noise_read = dng_meta.noise_profile.read;
+        }
+        spk_denoise::apply_vst_wavelet_denoise(rgb.data(), width, height, vst);
+    }
+
+    // 5. Tier 2: On-demand RawNIND AI RAW Denoise with cached linear inference +
+    //    instant Chroma/Luma/Detail-Retention anti-plastic blending.
+    if (ai.enabled) {
+        std::vector<float> orig_copy = rgb;
+        std::vector<float> ai_rgb;
+        bool have_ai = false;
+        {
+            std::lock_guard<std::mutex> lock(g_ai_cache_mutex);
+            if (g_ai_cache.path == path_str && g_ai_cache.width == width &&
+                g_ai_cache.height == height && g_ai_cache.ai_rgb.size() == rgb.size()) {
+                ai_rgb = g_ai_cache.ai_rgb;
+                have_ai = true;
+            }
+        }
+        if (!have_ai) {
+            std::string ai_err;
+            if (spk_ai_denoise::run_tiled_rgb(orig_copy.data(), width, height, ai_rgb, ai_err)) {
+                have_ai = true;
+                std::lock_guard<std::mutex> lock(g_ai_cache_mutex);
+                g_ai_cache.path = path_str;
+                g_ai_cache.width = width;
+                g_ai_cache.height = height;
+                g_ai_cache.ai_rgb = ai_rgb;
+            } else {
+                LOGE("AI RAW denoise skipped: %s", ai_err.c_str());
+            }
+        }
+        if (have_ai) {
+            spk_ai_denoise::blend_anti_plastic(orig_copy.data(), ai_rgb.data(),
+                                               rgb.data(), width, height, ai);
+        }
+    }
+
+    // 6. Lateral Chromatic Aberration (auto 3-plane WarpRectilinear + manual R/B fringe)
+    //    and optical Keystone / Lens Vignette in linear light prior to film printing.
+    spk_dng::apply_lateral_ca(rgb.data(), width, height,
+                              (parsed_dng && lens.auto_dng_opcodes) ? dng_meta.warp : spk_dng::WarpRectilinear{},
+                              lens.ca_red, lens.ca_blue);
+    spk_dng::apply_keystone_and_vignette(rgb.data(), width, height,
+                                         lens.keystone_v, lens.keystone_h, lens.lens_vignette);
+}
 
 /** A copy for this decode; the mutex is only held long enough to copy two PODs. */
 static void decode_pre_params(spk::io::CaptureSharpenParams* cs, spk::io::DenoiseParams* dn) {
@@ -149,8 +310,100 @@ static void decode_pre_params(spk::io::CaptureSharpenParams* cs, spk::io::Denois
 #endif
 
 JNI(void, nativeClearRawCache)(JNIEnv*, jclass) {
-    std::lock_guard<std::mutex> lock(g_raw_cache_mutex);
-    g_raw_cache.clear();
+    {
+        std::lock_guard<std::mutex> lock(g_raw_cache_mutex);
+        g_raw_cache.clear();
+    }
+    {
+        std::lock_guard<std::mutex> lock(g_ai_cache_mutex);
+        g_ai_cache = AiFrameCache{};
+    }
+}
+
+JNI(void, nativeSetVstDenoise)(JNIEnv*, jclass, jfloat chromaStrength,
+                               jfloat lumaStrength, jfloat detailRetention) {
+    std::lock_guard<std::mutex> lock(g_pre_mutex);
+    g_vst_denoise.chroma_strength = std::clamp(float(chromaStrength), 0.0f, 2.5f);
+    g_vst_denoise.luma_strength = std::clamp(float(lumaStrength), 0.0f, 2.0f);
+    g_vst_denoise.detail_retention = std::clamp(float(detailRetention), 0.0f, 1.0f);
+}
+
+JNI(jstring, nativeLoadAiDenoiseModel)(JNIEnv* env, jclass, jstring onnxPath) {
+    if (!onnxPath) return env->NewStringUTF("empty model path");
+    const char* p = env->GetStringUTFChars(onnxPath, nullptr);
+    std::string path = p ? p : "";
+    if (p) env->ReleaseStringUTFChars(onnxPath, p);
+    std::string err;
+    const bool ok = spk_ai_denoise::load_model(path, err);
+    if (ok) {
+        std::lock_guard<std::mutex> lock(g_ai_cache_mutex);
+        g_ai_cache = AiFrameCache{};
+        return env->NewStringUTF("");
+    }
+    return env->NewStringUTF(err.c_str());
+}
+
+JNI(void, nativeUnloadAiDenoiseModel)(JNIEnv*, jclass) {
+    spk_ai_denoise::unload_model();
+    std::lock_guard<std::mutex> lock(g_ai_cache_mutex);
+    g_ai_cache = AiFrameCache{};
+}
+
+JNI(jstring, nativeAiDenoiseStatus)(JNIEnv* env, jclass) {
+    const auto st = spk_ai_denoise::status();
+    auto esc = [](const std::string& v) {
+        std::string o;
+        for (char c : v) {
+            if (c == '\\' || c == '"') o += '\\';
+            if (static_cast<unsigned char>(c) >= 32) o += c;
+        }
+        return o;
+    };
+    std::string json = "{\"runtime\":" + std::string(st.runtime_available ? "true" : "false")
+        + ",\"loaded\":" + std::string(st.model_loaded ? "true" : "false")
+        + ",\"provider\":\"" + esc(st.provider)
+        + "\",\"model\":\"" + esc(st.model_path)
+        + "\",\"error\":\"" + esc(st.last_error) + "\"}";
+    return env->NewStringUTF(json.c_str());
+}
+
+JNI(void, nativeSetAiDenoise)(JNIEnv*, jclass, jboolean enabled,
+                              jfloat chromaBlend, jfloat lumaBlend,
+                              jfloat detailRetention) {
+    std::lock_guard<std::mutex> lock(g_pre_mutex);
+    g_ai_blend.enabled = (enabled == JNI_TRUE);
+    g_ai_blend.chroma_blend = std::clamp(float(chromaBlend), 0.0f, 1.0f);
+    g_ai_blend.luma_blend = std::clamp(float(lumaBlend), 0.0f, 1.0f);
+    g_ai_blend.detail_retention = std::clamp(float(detailRetention), 0.0f, 1.0f);
+}
+
+JNI(void, nativeSetLensCustom)(JNIEnv*, jclass, jfloat caRed, jfloat caBlue,
+                               jfloat keystoneV, jfloat keystoneH,
+                               jfloat lensVignette, jboolean autoOpcodes) {
+    std::lock_guard<std::mutex> lock(g_pre_mutex);
+    g_lens_custom.ca_red = std::clamp(float(caRed), -1.0f, 1.0f);
+    g_lens_custom.ca_blue = std::clamp(float(caBlue), -1.0f, 1.0f);
+    g_lens_custom.keystone_v = std::clamp(float(keystoneV), -1.0f, 1.0f);
+    g_lens_custom.keystone_h = std::clamp(float(keystoneH), -1.0f, 1.0f);
+    g_lens_custom.lens_vignette = std::clamp(float(lensVignette), -1.0f, 1.0f);
+    g_lens_custom.auto_dng_opcodes = (autoOpcodes == JNI_TRUE);
+}
+
+JNI(jfloatArray, nativeRawSceneStats)(JNIEnv* env, jclass, jlong sessionHandle) {
+    float stats[12];
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> lock(g_raw_info_mutex);
+        const auto it = g_raw_info.find(sessionHandle);
+        if (it != g_raw_info.end() && it->second.has_scene_stats) {
+            std::memcpy(stats, it->second.scene_stats, sizeof(stats));
+            found = true;
+        }
+    }
+    if (!found) return nullptr;
+    jfloatArray out = env->NewFloatArray(12);
+    if (out) env->SetFloatArrayRegion(out, 0, 12, stats);
+    return out;
 }
 
 // **Changing either one invalidates the kept file.** `RawDecodeCache` reuses an
@@ -208,6 +461,7 @@ static jlong open_raw_impl(JNIEnv* env, jlong engineHandle, jstring filePath,
     // the budget is decoded at half size, which is a quarter of the memory
     // and still more pixels than the session will keep.
     bool ok;
+    const std::string path_str(path);
     {
         spk::io::CaptureSharpenParams cs{};
         spk::io::DenoiseParams dn{};
@@ -233,6 +487,8 @@ static jlong open_raw_impl(JNIEnv* env, jlong engineHandle, jstring filePath,
     info.source_width = raw.width;
     info.source_height = raw.height;
     info.raw_flip = raw.metadata.raw_flip;
+    apply_custom_raw_stages(path_str, raw.rgb, raw.width, raw.height, info.raw_flip,
+                            info.scene_stats, info.has_scene_stats);
     // LibRaw's capture fields, not the camera JPEG's metadata. Nothing here
     // includes location, a serial number or an owner string.
     info.exif.make = raw.metadata.make;
@@ -452,6 +708,7 @@ JNI(jlong, nativeOpenRawRows)(JNIEnv* env, jclass, jlong engineHandle, jstring f
     spk::io::DecodedRaw raw;
     std::string error;
     spk::io::RawDecodeThreadScope scope;
+    const std::string path_str(path);
     bool ok;
     {
         spk::io::CaptureSharpenParams cs{};
@@ -475,6 +732,8 @@ JNI(jlong, nativeOpenRawRows)(JNIEnv* env, jclass, jlong engineHandle, jstring f
     info.source_width = raw.width;
     info.source_height = raw.height;
     info.raw_flip = raw.metadata.raw_flip;
+    apply_custom_raw_stages(path_str, raw.rgb, raw.width, raw.height, info.raw_flip,
+                            info.scene_stats, info.has_scene_stats);
     info.exif.make = raw.metadata.make;
     info.exif.model = raw.metadata.model;
     info.exif.datetime = raw.metadata.capture_datetime;

@@ -1,26 +1,12 @@
-#!/data/data/com.termux/files/usr/bin/bash
-# Stage the app's native libraries, under names an APK is allowed to carry.
-#
-# `libjpeg.so.8` and `libz.so.1` are what upstream calls jpeg-turbo and zlib,
-# and the package installer will not extract either one: NativeLibraryHelper
-# only copies entries under lib/ whose file name ends in ".so". Shipped under
-# those names they never reach nativeLibraryDir, and libraw -- whose DT_NEEDED
-# still says "libjpeg.so.8" -- then fails with "library libjpeg.so.8 not found",
-# which takes the engine with it. That is the E-9000 every device reported, and
-# reinstalling could never fix it.
-#
-# They are copied out as libjpeg_8.so / libz_1.so. The new names are the same
-# length as the old ones, so rewriting the DT_NEEDED and SONAME strings inside
-# .dynstr is a byte-for-byte replacement: no offset moves, no section grows, and
-# the result is still the vendor's library. The names avoid the ones the system
-# already owns -- calling ours "libjpeg.so" shadows the platform's copy for any
-# system library that asks for it, which fails with a symbol mismatch instead of
-# a clean error.
+#!/usr/bin/env bash
 set -e
-cd "$HOME/SpektraLab-apk"
-PREFIX=/data/data/com.termux/files/usr
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${SPK_ROOT:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
+cd "$ROOT"
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 NDK="${ANDROID_NDK:-$HOME/Android/Sdk/ndk/28.2.13676358}"
-CXXLIB="$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
+HOST_TAG="${SPK_NDK_HOST:-linux-x86_64}"
+CXXLIB="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so"
 DST=app/build/apk/lib/arm64-v8a
 
 rm -rf "$DST"
@@ -56,20 +42,10 @@ ld.lld -shared -soname libz_1.so -z max-page-size=16384 --no-undefined \
 mkdir -p app/src/main/assets/licenses
 cp "$NDK/NOTICE" app/src/main/assets/licenses/Android-NDK-NOTICE.txt
 cp app/build/native/libspektrafilm_engine.so "$DST"/
-
-# The second engine. Its libraries do not need the jpeg/zlib rename: the codec
-# build links the NDK stubs only (libz/libm/liblog/libdl), never libjpeg.so.8.
-# `libfotufilm_jni.so` is this tree's bridge, built by build-fotu.sh.
-for f in libfotufilmhost.so libfotufilmcodecs.so libfotufilm_jni.so; do
-  if [ -f "app/build/native/$f" ]; then
-    cp "app/build/native/$f" "$DST"/
-  elif [ -f "app/build/native/fotufilm/$f" ]; then
-    cp "app/build/native/fotufilm/$f" "$DST"/
-  else
-    echo "  $f: MISSING (run app/build/build-fotu.sh)" >&2
-    exit 1
-  fi
-done
+# Optional ONNX Runtime Android shared library for Tier 2 RawNIND AI RAW Denoise
+if [ -f app/build/native/libonnxruntime.so ]; then
+  cp app/build/native/libonnxruntime.so "$DST"/
+fi
 
 # The first-launch unpacker for assets/pack-*.lz.  Built by build-pack.sh and
 # linked against libc only: it must not need another library to load.

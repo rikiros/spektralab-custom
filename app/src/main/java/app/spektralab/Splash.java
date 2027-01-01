@@ -294,7 +294,7 @@ public final class Splash extends FrameLayout {
                 "胶片目录 · filmCatalog · 42ms",
                 "设备档案 · deviceProfile · 95ms",
                 "声学触感 · sliderAudio · 14ms",
-                "显影引擎 · fotufilmUnpack",
+                "Vulkan 核心 · vulkanAssets",
                 "核心资源 · assetBridge · 64ms",
                 "渲染管线 · vulkanProbe",
                 "动态范围 · hdrHeadroom · 31ms",
@@ -1119,7 +1119,7 @@ public final class Splash extends FrameLayout {
                 if (unpacking() && unpackTotal > 0) {
                     return Lang.f("显影引擎 · %d / %d", unpackFiles, unpackTotal);
                 }
-                if (unpackFinished) return Lang.t("显影引擎 · fotufilmUnpack · READY");
+                if (unpackFinished) return Lang.t("Vulkan 核心 · vulkanAssets · READY");
                 return Lang.t(STAGE_LABEL[5]);
             }
             if (idx == 9 && !realDone && tablesMissing > 0) {
