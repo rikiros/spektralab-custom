@@ -39,8 +39,8 @@ jobs:
             "build-tools;36.0.0" \
             "ndk;${ANDROID_NDK_VERSION}"
           echo "ANDROID_NDK=$ANDROID_SDK/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
-          echo "$ANDROID_SDK/build-tools/36.0.0" >> "$GITHUB_PATH"
           echo "$ANDROID_SDK/build-tools/34.0.0" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK/build-tools/36.0.0" >> "$GITHUB_PATH"
 
       - name: Run C++ unit tests (DNG Opcodes + VST Wavelet + AI Anti-Plastic Blend)
         run: |
